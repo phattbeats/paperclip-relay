@@ -88,8 +88,8 @@ struct IssuesView: View {
                 }
             }
         }
-        .padding(.vertical, 8)
-        .background(Color(UIColor.systemGroupedBackground))
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
     }
 
     private var list: some View {
@@ -116,6 +116,7 @@ struct IssuesView: View {
                     } label: {
                         IssueRow(item: item, agentName: board.agentById[item.assigneeAgentId ?? ""]?.name)
                     }
+                    .relayListCard()
                 }
                 if let notice = filters.notice {
                     Text(notice)
@@ -129,7 +130,9 @@ struct IssuesView: View {
                 }
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .relayPageBackground()
         .searchable(text: $search, prompt: "Search titles")
         .refreshable {
             await filters.refresh(auth: session.credentials)
@@ -174,11 +177,22 @@ struct FilterChipButton: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(isSelected ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+            .padding(.vertical, 7)
+            .background {
+                if isSelected {
+                    Capsule().fill(RelayDesign.accent.gradient)
+                } else {
+                    Capsule().fill(Color.secondary.opacity(0.10))
+                }
+            }
+            .overlay {
+                Capsule().strokeBorder(isSelected ? Color.clear : RelayDesign.hairline, lineWidth: 1)
+            }
             .foregroundColor(isSelected ? Color.white : Color.primary)
+            .shadow(color: isSelected ? RelayDesign.accent.opacity(0.28) : .clear, radius: 8, y: 3)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -187,11 +201,14 @@ struct IssueRow: View {
     let agentName: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(item.identifier ?? "—")
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .font(.system(.caption, design: .monospaced).weight(.semibold))
+                    .foregroundColor(RelayDesign.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(RelayDesign.accentSoft, in: Capsule())
                 StatusBadge(status: item.status)
                 Spacer()
                 if let priority = item.priority, priority != "medium" {
@@ -204,7 +221,7 @@ struct IssueRow: View {
                 }
             }
             Text(item.title)
-                .font(.body)
+                .font(.body.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
                 .lineLimit(3)
             if let agentName {
@@ -213,7 +230,6 @@ struct IssueRow: View {
                     .foregroundColor(.secondary)
             }
         }
-        .padding(.vertical, 4)
     }
 
     private func priorityColor(_ priority: String) -> Color {
@@ -233,10 +249,10 @@ struct StatusBadge: View {
 
     var body: some View {
         Text(label)
-            .font(.caption2.weight(.semibold))
+            .font(.caption2.weight(.bold))
             .foregroundColor(color)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(color.opacity(0.14), in: Capsule())
     }
 

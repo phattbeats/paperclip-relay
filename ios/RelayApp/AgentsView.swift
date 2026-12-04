@@ -28,6 +28,7 @@ struct AgentsView: View {
                                         LiveRunRow(run: run)
                                     }
                                     .buttonStyle(.plain)
+                                    .relayListCard()
                                 }
                             }
                         }
@@ -39,10 +40,13 @@ struct AgentsView: View {
                                     AgentRow(agent: agent, runCount: runCount(for: agent.id))
                                 }
                                 .buttonStyle(.plain)
+                                .relayListCard()
                             }
                         }
                     }
-                    .listStyle(.plain)
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                    .relayPageBackground()
                     .refreshable {
                         await board.refreshAll(auth: session.credentials)
                     }
@@ -71,12 +75,14 @@ struct AgentRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 10, height: 10)
+            ZStack {
+                Circle().fill(statusColor.opacity(0.16))
+                Circle().fill(statusColor).frame(width: 10, height: 10)
+            }
+            .frame(width: 38, height: 38)
             VStack(alignment: .leading, spacing: 2) {
                 Text(agent.name)
-                    .font(.body.weight(.medium))
+                    .font(.body.weight(.semibold))
                 if let title = agent.title, !title.isEmpty {
                     Text(title)
                         .font(.caption)
@@ -106,7 +112,6 @@ struct AgentRow: View {
                 }
             }
         }
-        .padding(.vertical, 3)
     }
 
     private var statusColor: Color {

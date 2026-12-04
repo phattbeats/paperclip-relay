@@ -177,6 +177,24 @@ struct SetupView: View {
     var body: some View {
         NavigationView {
             Form {
+                Section {
+                    VStack(spacing: 12) {
+                        PaperclipShape()
+                            .stroke(RelayDesign.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                            .frame(width: 54, height: 54)
+                            .padding(14)
+                            .background(RelayDesign.accentSoft, in: Circle())
+                        Text("Paperclip Relay")
+                            .font(.title2.weight(.bold))
+                        Text("Operate the board from your phone.")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .listRowBackground(Color.clear)
+                }
+
                 Section("Board") {
                     TextField("Server URL", text: $session.baseURL)
                         .textInputAutocapitalization(.never)
@@ -225,6 +243,9 @@ struct SetupView: View {
                 }
             }
             .navigationTitle("Paperclip Relay")
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollContentBackground(.hidden)
+            .relayPageBackground()
         }
     }
 

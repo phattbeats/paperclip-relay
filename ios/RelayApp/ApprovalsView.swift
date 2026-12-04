@@ -44,9 +44,12 @@ struct ApprovalsView: View {
                                          onOpen: { sheet = .detail(approval) },
                                          onApprove: { ask(.approve, approval) },
                                          onReject: { ask(.reject, approval) })
+                            .relayListCard()
                         }
                     }
-                    .listStyle(.plain)
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                    .relayPageBackground()
                     .refreshable {
                         await board.refreshApprovals(auth: session.credentials)
                         await board.refreshAttention(auth: session.credentials)
@@ -105,14 +108,15 @@ struct ApprovalCell: View {
     let onReject: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(approval.type.replacingOccurrences(of: "_", with: " "))
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(.secondary)
+                    Label(approval.type.replacingOccurrences(of: "_", with: " "),
+                          systemImage: "checkmark.seal.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(RelayDesign.accent)
                     Text(approval.payload?.displayTitle ?? "Approval request")
-                        .font(.subheadline)
+                        .font(.headline)
                         .foregroundColor(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
@@ -133,20 +137,20 @@ struct ApprovalCell: View {
             }
             .buttonStyle(.plain)
 
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
                 if isWorking {
                     ProgressView()
                 } else {
                     Button("Reject", action: onReject)
                         .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .controlSize(.regular)
+                        .tint(.red)
                     Button("Approve", action: onApprove)
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                        .controlSize(.regular)
                 }
             }
         }
-        .padding(.vertical, 4)
     }
 }

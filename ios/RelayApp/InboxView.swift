@@ -134,6 +134,7 @@ struct InboxView: View {
                             IssueRow(item: item,
                                      agentName: board.agentById[item.assigneeAgentId ?? ""]?.name)
                         }
+                        .relayListCard()
                     }
                     if let notice = filters.notice(for: selection) {
                         Text(notice)
@@ -147,7 +148,9 @@ struct InboxView: View {
                     }
                 }
             }
-            .listStyle(.plain)
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .relayPageBackground()
             .refreshable { await refresh() }
         }
     }
@@ -183,6 +186,7 @@ struct InboxView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .relayListCard()
                 }
                 ForEach(board.pendingInteractions) { interaction in
                     Button {
@@ -210,6 +214,7 @@ struct InboxView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .relayListCard()
                 }
             }
         }

@@ -9,12 +9,14 @@ struct EmptyState: View {
     var action: (() -> Void)?
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             Image(systemName: "tray")
-                .font(.system(size: 34))
-                .foregroundColor(.secondary)
+                .font(.system(size: 30, weight: .medium))
+                .foregroundColor(RelayDesign.accent)
+                .frame(width: 64, height: 64)
+                .background(RelayDesign.accentSoft, in: Circle())
             Text(title)
-                .font(.headline)
+                .font(.title3.weight(.semibold))
             Text(message)
                 .font(.subheadline)
                 .foregroundColor(.secondary)
@@ -22,6 +24,7 @@ struct EmptyState: View {
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .padding(.top, 4)
             }
         }

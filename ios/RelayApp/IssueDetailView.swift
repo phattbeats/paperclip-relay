@@ -28,11 +28,14 @@ struct IssueDetailView: View {
         Form {
             if let issue {
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
                             Text(issue.identifier ?? "—")
-                                .font(.system(.footnote, design: .monospaced))
-                                .foregroundColor(.secondary)
+                                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                .foregroundColor(RelayDesign.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(RelayDesign.accentSoft, in: Capsule())
                             StatusBadge(status: issue.status)
                             Spacer()
                             if let priority = issue.priority {
@@ -42,7 +45,7 @@ struct IssueDetailView: View {
                             }
                         }
                         Text(issue.title)
-                            .font(.title3.weight(.semibold))
+                            .font(.title2.weight(.bold))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 2)
@@ -182,6 +185,8 @@ struct IssueDetailView: View {
         }
         .navigationTitle(issue?.identifier ?? "Issue")
         .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden)
+        .relayPageBackground()
         // The toast gets its own space below the navigation bar instead of
         // covering the issue controls.
         .relayBannerInset()

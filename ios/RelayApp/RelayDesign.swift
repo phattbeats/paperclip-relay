@@ -17,8 +17,20 @@ struct RelayDesign {
     static let compactRadius: CGFloat = 14
     static let cardPadding: CGFloat = 14
 
+    /// The board's warm orange is the app's only primary action colour.
+    /// Everything else is semantic status colour or neutral hierarchy, so
+    /// the eye can find the next action without competing accents.
+    static let accent = Color(red: 0.878, green: 0.478, blue: 0.122)
+    static let accentSoft = accent.opacity(0.14)
+    static let card = Color(uiColor: .secondarySystemGroupedBackground)
+    static let hairline = Color.primary.opacity(0.07)
+
     static let background = LinearGradient(
-        colors: [Color(uiColor: .systemGroupedBackground), Color(uiColor: .secondarySystemGroupedBackground)],
+        colors: [
+            Color(uiColor: .systemGroupedBackground),
+            Color(uiColor: .systemGroupedBackground).opacity(0.92),
+            accent.opacity(0.10)
+        ],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
@@ -35,6 +47,24 @@ extension View {
     /// Consistent page background for the modern grouped-card hierarchy.
     func relayPageBackground() -> some View {
         background(RelayDesign.background.ignoresSafeArea())
+    }
+
+    /// A list row rendered as a quiet card. This keeps native List behavior
+    /// (diffing, refresh, swipe gestures and accessibility) while avoiding a
+    /// wall of separators on the dense board surfaces.
+    func relayListCard() -> some View {
+        padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(RelayDesign.card, in: RoundedRectangle(cornerRadius: RelayDesign.cardRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: RelayDesign.cardRadius, style: .continuous)
+                    .strokeBorder(RelayDesign.hairline, lineWidth: 1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
     }
 }
 
