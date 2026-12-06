@@ -141,7 +141,12 @@ final class RelayCache {
 
         let dated: [(name: String, fetchedAt: Date)] = contextFiles.compactMap { name in
             let key = String(name.dropLast(".json".count))
-            guard let entry = read(key, as: RelayCacheEntry<ReaderIssueContext>.self) else { return nil }
+            // Read the payload type, not the envelope type: `read` wraps what
+            // it is given in an envelope, so asking for the envelope decodes a
+            // double-wrapped value that was never written — and `read` deletes
+            // a file it cannot decode, which is how this bug silently deleted
+            // the very contexts it was meant to rank.
+            guard let entry = read(key, as: ReaderIssueContext.self) else { return nil }
             return (name, entry.fetchedAt)
         }
         let doomed = dated.sorted { $0.fetchedAt > $1.fetchedAt }.dropFirst(keeping)
@@ -162,10 +167,12 @@ final class RelayCache {
     }
 
     /// Keys become filenames, so anything that is not safe in a filename is
-    /// folded to a dash. Ids from the board are UUIDs and identifiers, but a
-    /// key is not a place to trust input.
+    /// folded to a dash. The period is deliberately not allowed: with it, a
+    /// key of `context/../../etc/passwd` keeps its `..` segments and a
+    /// relative path survives sanitization. Ids from the board are UUIDs and
+    /// identifiers, but a key is not a place to trust input.
     private static func sanitize(_ key: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         return String(key.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" })
     }
 }
