@@ -38,52 +38,53 @@ struct ConsoleView: View {
     @State private var selectedRoutine: CompanyRoutine?
 
     var body: some View {
-        NavigationView {
-            VStack(spacing: 0) {
-                Picker("Console", selection: $pane) {
-                    ForEach(ConsolePane.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
+        // The tab's `NavigationStack` in `RootView` owns the navigation bar.
+        // A second container here drew "Company" twice on device, and the
+        // tab bar's safe-area insets went with it (PHA-5759). The sheets
+        // below keep their own containers: they are modal, not pushed.
+        VStack(spacing: 0) {
+            Picker("Console", selection: $pane) {
+                ForEach(ConsolePane.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
 
-                Group {
-                    switch pane {
-                    case .pulse: pulsePane
-                    case .spend: CompanySpendView()
-                    case .people: CompanyPeopleView()
-                    case .timeline: CompanyTimelineView()
-                    case .health: CompanyHealthView()
-                    }
-                }
-            }
-            .navigationTitle("Company")
-            .toolbar {
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
-                        .accessibilityLabel("Search company")
-                    Button { showNewIssue = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("New issue")
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
-                }
-            }
-            .task { await load() }
-            .sheet(isPresented: $showSearch) { CompanySearchView() }
-            .sheet(isPresented: $showNewIssue) { NewCompanyIssueView() }
-            .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(item: $selectedRoutine) { routine in
-                RoutineDetailView(routine: routine)
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    ReaderStaleBanner()
-                    ReaderMessageView()
+            Group {
+                switch pane {
+                case .pulse: pulsePane
+                case .spend: CompanySpendView()
+                case .people: CompanyPeopleView()
+                case .timeline: CompanyTimelineView()
+                case .health: CompanyHealthView()
                 }
             }
         }
-        .navigationViewStyle(.stack)
+        .navigationTitle("Company")
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
+                    .accessibilityLabel("Search company")
+                Button { showNewIssue = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("New issue")
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("Settings")
+            }
+        }
+        .task { await load() }
+        .sheet(isPresented: $showSearch) { CompanySearchView() }
+        .sheet(isPresented: $showNewIssue) { NewCompanyIssueView() }
+        .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(item: $selectedRoutine) { routine in
+            RoutineDetailView(routine: routine)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                ReaderStaleBanner()
+                ReaderMessageView()
+            }
+        }
     }
 
     /// The pane the console opens on. The screenshot run can pick one so
