@@ -7,20 +7,20 @@ import SwiftUI
 /// banner is now inserted as a top safe-area inset on each screen, so it has
 /// its own space and pushes the content down instead of covering it.
 struct RelayBannerView: View {
-    @EnvironmentObject private var board: BoardStore
+    @EnvironmentObject private var store: RelayStore
 
     var body: some View {
-        if let banner = board.banner {
+        if let banner = store.message {
             HStack(spacing: 8) {
-                Image(systemName: board.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                Image(systemName: store.messageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                     .font(.caption)
-                    .foregroundColor(board.bannerIsError ? Color.orange : Color.green)
+                    .foregroundColor(store.messageIsError ? Color.orange : Color.green)
                 Text(banner)
                     .font(.footnote)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button {
-                    board.banner = nil
+                    store.dismissMessage()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption2)

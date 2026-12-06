@@ -170,6 +170,33 @@ struct ReaderOpsSnapshot: Codable {
     var organization: [CompanyOrgNode] = []
 }
 
+/// The spend pane's six reads, held by the store rather than by the view.
+struct ReaderSpendSnapshot {
+    var summary: SpendSummary?
+    var byAgent: [SpendByAgent] = []
+    var byProject: [SpendByProject] = []
+    var byProvider: [SpendByProvider] = []
+    var windows: [WindowSpend] = []
+    var budgets: BudgetsOverview?
+}
+
+/// The roster and what the board user may do with it.
+struct ReaderPeopleSnapshot {
+    var members: CompanyMembers?
+}
+
+/// The company log: run spans and events in one window.
+struct ReaderTimelineSnapshot {
+    var timeline: CompanyTimeline?
+}
+
+/// Fleet health: the pulse dashboard, observability and provider quota.
+struct ReaderHealthSnapshot {
+    var dashboard: CompanyDashboard?
+    var observability: ObservabilityStatus?
+    var quota: [QuotaReport] = []
+}
+
 /// One run opened in the inspector.
 ///
 /// A single run record is around 300 KB on the wire, so this is fetched on
@@ -235,6 +262,20 @@ final class RelayStore: ObservableObject {
     @Published private(set) var ops = ReaderOpsSnapshot()
     @Published private(set) var opsState: LoadState = .idle
     @Published private(set) var opsError: String?
+    /// The four remaining Ops sub-panes. Each keeps its own failure text, so
+    /// a dead route in one pane cannot borrow another pane's error surface.
+    @Published private(set) var spend = ReaderSpendSnapshot()
+    @Published private(set) var spendState: LoadState = .idle
+    @Published private(set) var spendError: String?
+    @Published private(set) var people = ReaderPeopleSnapshot()
+    @Published private(set) var peopleState: LoadState = .idle
+    @Published private(set) var peopleError: String?
+    @Published private(set) var timeline = ReaderTimelineSnapshot()
+    @Published private(set) var timelineState: LoadState = .idle
+    @Published private(set) var timelineError: String?
+    @Published private(set) var health = ReaderHealthSnapshot()
+    @Published private(set) var healthState: LoadState = .idle
+    @Published private(set) var healthError: String?
     /// Run inspector state, keyed by run id.
     @Published private(set) var runs: [String: ReaderRunDetail] = [:]
     /// When the data on screen was saved, when it did not come from the
@@ -247,6 +288,9 @@ final class RelayStore: ObservableObject {
     private let service: BoardService
     private let cache: RelayCache
     private let pageSize = 50
+    /// The company every cache key is currently namespaced to. Set by
+    /// `bind(_:)` from the credentials each call already carries.
+    private var namespace = RelayCache.Key.unnamed
     private var listGeneration = 0
     private var searchGeneration = 0
     private var contextsInFlight: Set<String> = []
@@ -274,25 +318,72 @@ final class RelayStore: ObservableObject {
 
     // MARK: - Cache
 
+    /// Point the store at one company.
+    ///
+    /// Every read and write already carries the credentials, so the company
+    /// is known at every call site; this turns that into the namespace the
+    /// cache keys use. Switching company drops what is in memory — it
+    /// belongs to the company that was just left — and leaves the other
+    /// company's saved copy on disk under its own namespace.
+    private func bind(_ auth: Credentials) {
+        let next = RelayCache.Key.namespace(auth.companyId)
+        guard next != namespace else { return }
+        namespace = next
+        resetInMemory()
+    }
+
+    private func resetInMemory() {
+        issues = []
+        queue = []
+        agents = []
+        projects = []
+        searchResults = []
+        contexts = [:]
+        runs = [:]
+        ops = ReaderOpsSnapshot()
+        spend = ReaderSpendSnapshot()
+        people = ReaderPeopleSnapshot()
+        timeline = ReaderTimelineSnapshot()
+        health = ReaderHealthSnapshot()
+        listState = .idle
+        queueState = .idle
+        opsState = .idle
+        opsError = nil
+        spendState = .idle
+        spendError = nil
+        peopleState = .idle
+        peopleError = nil
+        timelineState = .idle
+        timelineError = nil
+        healthState = .idle
+        healthError = nil
+        hasMore = true
+        focusedQueueKey = nil
+        resolvedQueueKeys.removeAll()
+        staleMarks.removeAll()
+        publishStale()
+    }
+
     /// Paint from the cache before the network answers.
     ///
     /// This is what makes a cold launch on a bad connection readable instead
     /// of a spinner. Everything it loads is marked stale; the first
     /// successful read replaces it and clears the mark.
     func hydrate(auth: Credentials) {
-        if let entry = cache.read(RelayCache.Key.board(boardView), as: [Issue].self) {
+        bind(auth)
+        if let entry = cache.read(RelayCache.Key.board(boardView, namespace: namespace), as: [Issue].self) {
             issues = entry.value
             hasMore = entry.value.count == pageSize
             listState = .loaded
             markStale("list", since: entry.fetchedAt, reason: "Showing the last saved copy of this list.")
         }
-        if let entry = cache.read(RelayCache.Key.queue, as: [ReaderQueueItem].self) {
+        if let entry = cache.read(RelayCache.Key.queue(namespace: namespace), as: [ReaderQueueItem].self) {
             queue = entry.value
             queueState = .loaded
             focusedQueueKey = queue.first?.key
             markStale("queue", since: entry.fetchedAt, reason: "Showing the last saved copy of your queue.")
         }
-        if let entry = cache.read(RelayCache.Key.reference, as: ReaderReference.self) {
+        if let entry = cache.read(RelayCache.Key.reference(namespace: namespace), as: ReaderReference.self) {
             agents = entry.value.agents
             projects = entry.value.projects
         }
@@ -329,13 +420,14 @@ final class RelayStore: ObservableObject {
         staleReason = oldest?.reason
     }
 
-    /// Forget everything saved. Used when the credentials change, because a
-    /// different board key can see a different company and the cache is not
-    /// namespaced by company.
+    /// Forget everything saved for the bound company, and everything in
+    /// memory. Used when the credentials change: a different board key can
+    /// see a different slice of the same company, and a phone that keeps
+    /// painting the previous key's rows is showing work the current key
+    /// cannot see.
     func clearCache() {
-        cache.removeAll()
-        staleMarks.removeAll()
-        publishStale()
+        cache.removeNamespace(namespace)
+        resetInMemory()
     }
 
     // MARK: - Refresh
@@ -344,6 +436,7 @@ final class RelayStore: ObservableObject {
     /// fetched first; queue and reference data run beside it rather than
     /// fanning out ten list variants up front.
     func refresh(auth: Credentials) async {
+        bind(auth)
         async let list: Void = reloadBoard(auth: auth)
         async let decisions: Void = reloadQueue(auth: auth)
         async let reference: Void = reloadReference(auth: auth)
@@ -352,12 +445,13 @@ final class RelayStore: ObservableObject {
     }
 
     func reloadReference(auth: Credentials) async {
+        bind(auth)
         do {
             async let agentRows = service.agents(auth: auth)
             async let projectRows = service.projects(auth: auth)
             agents = try await agentRows
             projects = try await projectRows
-            cache.write(ReaderReference(agents: agents, projects: projects), key: RelayCache.Key.reference)
+            cache.write(ReaderReference(agents: agents, projects: projects), key: RelayCache.Key.reference(namespace: namespace))
         } catch {
             show(error)
         }
@@ -371,6 +465,7 @@ final class RelayStore: ObservableObject {
 
     /// Replace the list for the selected view with page one.
     func reloadBoard(auth: Credentials) async {
+        bind(auth)
         listGeneration += 1
         let generation = listGeneration
         listState = .loading
@@ -383,7 +478,7 @@ final class RelayStore: ObservableObject {
             issues = page
             hasMore = page.count == pageSize
             listState = .loaded
-            cache.write(page, key: RelayCache.Key.board(boardView))
+            cache.write(page, key: RelayCache.Key.board(boardView, namespace: namespace))
             markLive("list")
         } catch {
             guard generation == listGeneration else { return }
@@ -473,6 +568,7 @@ final class RelayStore: ObservableObject {
     /// asked for; an automatic reload after an action must not resurrect an
     /// item the user just answered.
     func reloadQueue(auth: Credentials, resetResolved: Bool = false) async {
+        bind(auth)
         if resetResolved { resolvedQueueKeys.removeAll() }
         queueState = .loading
         do {
@@ -485,7 +581,7 @@ final class RelayStore: ObservableObject {
                                        resolved: resolvedQueueKeys)
             queue = built
             queueState = .loaded
-            cache.write(built, key: RelayCache.Key.queue)
+            cache.write(built, key: RelayCache.Key.queue(namespace: namespace))
             if focusedQueueKey == nil || !built.contains(where: { $0.key == focusedQueueKey }) {
                 focusedQueueKey = built.first?.key
             }
@@ -610,7 +706,7 @@ final class RelayStore: ObservableObject {
         if focusedQueueKey == key {
             focusedQueueKey = next?.key ?? queue.first?.key
         }
-        cache.write(queue, key: RelayCache.Key.queue)
+        cache.write(queue, key: RelayCache.Key.queue(namespace: namespace))
     }
 
     // MARK: - Issue context
@@ -620,7 +716,7 @@ final class RelayStore: ObservableObject {
     /// read that follows, so a normal launch never flashes a warning.
     func restoreCachedContext(issueID: String) {
         guard contexts[issueID] == nil,
-              let saved = cache.read(RelayCache.Key.context(issueID), as: ReaderIssueContext.self) else { return }
+              let saved = cache.read(RelayCache.Key.context(issueID, namespace: namespace), as: ReaderIssueContext.self) else { return }
         var restored = saved.value
         restored.loading = false
         restored.isStale = true
@@ -630,6 +726,7 @@ final class RelayStore: ObservableObject {
     /// Read one issue in stages. The header paints from the issue call; each
     /// supporting section then succeeds or fails independently.
     func loadContext(issueID: String, auth: Credentials) async {
+        bind(auth)
         contextsInFlight.insert(issueID)
         defer { contextsInFlight.remove(issueID) }
 
@@ -675,7 +772,7 @@ final class RelayStore: ObservableObject {
         // the saved copy and say so, rather than replacing a readable issue
         // with an empty one.
         if context.issue == nil && context.comments.isEmpty,
-           let saved = cache.read(RelayCache.Key.context(issueID), as: ReaderIssueContext.self) {
+           let saved = cache.read(RelayCache.Key.context(issueID, namespace: namespace), as: ReaderIssueContext.self) {
             var restored = saved.value
             restored.isStale = true
             restored.loading = false
@@ -686,8 +783,8 @@ final class RelayStore: ObservableObject {
         }
 
         contexts[issueID] = context
-        cache.write(context, key: RelayCache.Key.context(issueID))
-        cache.pruneContexts()
+        cache.write(context, key: RelayCache.Key.context(issueID, namespace: namespace))
+        cache.pruneContexts(prefix: RelayCache.Key.contextPrefix(namespace: namespace))
         markLive("context-\(issueID)")
     }
 
@@ -707,6 +804,7 @@ final class RelayStore: ObservableObject {
     }
 
     func postComment(issueID: String, body: String, auth: Credentials) async -> Bool {
+        bind(auth)
         do {
             let created = try await service.postComment(issueId: issueID, body: body, auth: auth)
             var context = contexts[issueID] ?? ReaderIssueContext()
@@ -714,7 +812,7 @@ final class RelayStore: ObservableObject {
                 context.comments.append(created)
             }
             contexts[issueID] = context
-            cache.write(context, key: RelayCache.Key.context(issueID))
+            cache.write(context, key: RelayCache.Key.context(issueID, namespace: namespace))
             messageIsError = false
             message = "Comment posted."
             return true
@@ -730,6 +828,7 @@ final class RelayStore: ObservableObject {
                      priority: String?,
                      note: String?,
                      auth: Credentials) async -> Bool {
+        bind(auth)
         do {
             let updated = try await service.updateIssue(id: issueID,
                                                         status: status,
@@ -740,7 +839,7 @@ final class RelayStore: ObservableObject {
             var context = contexts[issueID] ?? ReaderIssueContext()
             context.issue = updated
             contexts[issueID] = context
-            cache.write(context, key: RelayCache.Key.context(issueID))
+            cache.write(context, key: RelayCache.Key.context(issueID, namespace: namespace))
             messageIsError = false
             message = "Issue updated."
             return true
@@ -772,6 +871,7 @@ final class RelayStore: ObservableObject {
     }
 
     func decide(approvalID: String, approve: Bool, note: String?, auth: Credentials) async -> Bool {
+        bind(auth)
         do {
             if approve {
                 try await service.approve(id: approvalID, note: note, auth: auth)
@@ -789,6 +889,7 @@ final class RelayStore: ObservableObject {
     }
 
     func decide(_ decision: Decision, option: DecisionOption, text: String?, auth: Credentials) async -> Bool {
+        bind(auth)
         do {
             var inputs: [String: String] = [:]
             if let text, !text.isEmpty { inputs[option.id] = text }
@@ -804,6 +905,7 @@ final class RelayStore: ObservableObject {
     }
 
     func resolveInteraction(issueID: String, interactionID: String, accept: Bool, reason: String?, auth: Credentials) async -> Bool {
+        bind(auth)
         do {
             if accept {
                 try await service.acceptInteraction(issueId: issueID, interactionId: interactionID, auth: auth)
@@ -814,7 +916,7 @@ final class RelayStore: ObservableObject {
             var context = contexts[issueID] ?? ReaderIssueContext()
             context.interactions.removeAll { $0.id == interactionID }
             contexts[issueID] = context
-            cache.write(context, key: RelayCache.Key.context(issueID))
+            cache.write(context, key: RelayCache.Key.context(issueID, namespace: namespace))
             messageIsError = false
             message = accept ? "Accepted." : "Declined."
             return true
@@ -829,6 +931,7 @@ final class RelayStore: ObservableObject {
     /// The company pulse. Each call owns its own failure so one dead route
     /// does not blank the pane.
     func loadOps(auth: Credentials) async {
+        bind(auth)
         opsState = .loading
         var failures: [String] = []
         var snapshot = ops
@@ -873,6 +976,157 @@ final class RelayStore: ObservableObject {
             show(error)
             return false
         }
+    }
+
+    // MARK: - Ops sub-panes
+    //
+    // The four panes that used to own their state. Each loader keeps the
+    // rule the pane was built on: every call owns its own failure, so one
+    // dead route leaves the sections that answered on screen and says which
+    // route failed.
+
+    /// One pane call, captured on its own. A pane is a set of independent
+    /// sections; a throwing call must not take the others down with it.
+    static func capture<T>(_ work: @escaping () async throws -> T) async -> Result<T, Error> {
+        do {
+            return .success(try await work())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Fold one captured call into the pane: a success updates its section,
+    /// a failure is recorded under the route's own name and changes nothing
+    /// else. Pure, so the rule is testable without a network.
+    static func fold<T>(_ result: Result<T, Error>,
+                        label: String,
+                        into failures: inout [String],
+                        apply: (T) -> Void) {
+        switch result {
+        case .success(let value):
+            apply(value)
+        case .failure(let error):
+            failures.append("\(label): \(Self.message(for: error))")
+        }
+    }
+
+    /// How a pane reports a partial read: every failure it collected, one
+    /// per line, or nothing at all when every section answered.
+    static func paneError(_ failures: [String]) -> String? {
+        failures.isEmpty ? nil : failures.joined(separator: "\n")
+    }
+
+    func loadSpend(auth: Credentials) async {
+        bind(auth)
+        spendState = .loading
+        let service = self.service
+        var failures: [String] = []
+        var snapshot = spend
+
+        async let summaryResult: Result<SpendSummary, Error> = Self.capture { try await service.spendSummary(auth: auth) }
+        async let agentResult: Result<[SpendByAgent], Error> = Self.capture { try await service.spendByAgent(auth: auth) }
+        async let projectResult: Result<[SpendByProject], Error> = Self.capture { try await service.spendByProject(auth: auth) }
+        async let providerResult: Result<[SpendByProvider], Error> = Self.capture { try await service.spendByProvider(auth: auth) }
+        async let windowResult: Result<[WindowSpend], Error> = Self.capture { try await service.spendWindows(auth: auth) }
+        async let budgetResult: Result<BudgetsOverview, Error> = Self.capture { try await service.budgets(auth: auth) }
+
+        let loadedSummary = await summaryResult
+        let loadedAgents = await agentResult
+        let loadedProjects = await projectResult
+        let loadedProviders = await providerResult
+        let loadedWindows = await windowResult
+        let loadedBudgets = await budgetResult
+
+        Self.fold(loadedSummary, label: "spend", into: &failures) { snapshot.summary = $0 }
+        Self.fold(loadedAgents, label: "spend by agent", into: &failures) { snapshot.byAgent = $0 }
+        Self.fold(loadedProjects, label: "spend by project", into: &failures) { snapshot.byProject = $0 }
+        Self.fold(loadedProviders, label: "spend by provider", into: &failures) { snapshot.byProvider = $0 }
+        Self.fold(loadedWindows, label: "rate windows", into: &failures) { snapshot.windows = $0 }
+        Self.fold(loadedBudgets, label: "budget policies", into: &failures) { snapshot.budgets = $0 }
+
+        spend = snapshot
+        spendError = Self.paneError(failures)
+        spendState = failures.isEmpty ? .loaded : .failed(spendError ?? "Could not read the ledger.")
+    }
+
+    /// The monthly ceiling is company policy with teeth, so the pane
+    /// confirms before this is called and re-reads the ledger after it.
+    func setMonthlyBudget(cents: Int, auth: Credentials) async -> Bool {
+        bind(auth)
+        do {
+            try await service.setMonthlyBudget(cents: cents, auth: auth)
+            messageIsError = false
+            message = "Monthly budget set to \(OpsFormat.money(Double(cents)))."
+            await loadSpend(auth: auth)
+            return true
+        } catch {
+            show(error)
+            return false
+        }
+    }
+
+    func loadPeople(auth: Credentials) async {
+        bind(auth)
+        peopleState = .loading
+        var snapshot = people
+        var failures: [String] = []
+        let result: Result<CompanyMembers, Error> = await Self.capture { try await self.service.members(auth: auth) }
+        Self.fold(result, label: "members", into: &failures) { snapshot.members = $0 }
+        people = snapshot
+        peopleError = Self.paneError(failures)
+        peopleState = failures.isEmpty ? .loaded : .failed(peopleError ?? "Could not read the roster.")
+    }
+
+    /// A member's role decides what they can do on the board, so the sheet
+    /// confirms the new role before this is called.
+    func updateMemberRole(memberID: String, role: String, auth: Credentials) async -> Bool {
+        bind(auth)
+        do {
+            try await service.updateMemberRole(memberId: memberID, role: role, auth: auth)
+            messageIsError = false
+            message = "Role set to \(role)."
+            await loadPeople(auth: auth)
+            return true
+        } catch {
+            show(error)
+            return false
+        }
+    }
+
+    func loadTimeline(auth: Credentials) async {
+        bind(auth)
+        timelineState = .loading
+        var snapshot = timeline
+        var failures: [String] = []
+        let result: Result<CompanyTimeline, Error> = await Self.capture { try await self.service.timeline(auth: auth) }
+        Self.fold(result, label: "timeline", into: &failures) { snapshot.timeline = $0 }
+        timeline = snapshot
+        timelineError = Self.paneError(failures)
+        timelineState = failures.isEmpty ? .loaded : .failed(timelineError ?? "Could not read the timeline.")
+    }
+
+    func loadHealth(auth: Credentials) async {
+        bind(auth)
+        healthState = .loading
+        let service = self.service
+        var failures: [String] = []
+        var snapshot = health
+
+        async let dashboardResult: Result<CompanyDashboard, Error> = Self.capture { try await service.dashboard(auth: auth) }
+        async let observabilityResult: Result<ObservabilityStatus, Error> = Self.capture { try await service.observability(auth: auth) }
+        async let quotaResult: Result<[QuotaReport], Error> = Self.capture { try await service.quotaWindows(auth: auth) }
+
+        let loadedDashboard = await dashboardResult
+        let loadedObservability = await observabilityResult
+        let loadedQuota = await quotaResult
+
+        Self.fold(loadedDashboard, label: "dashboard", into: &failures) { snapshot.dashboard = $0 }
+        Self.fold(loadedObservability, label: "observability", into: &failures) { snapshot.observability = $0 }
+        Self.fold(loadedQuota, label: "quota windows", into: &failures) { snapshot.quota = $0 }
+
+        health = snapshot
+        healthError = Self.paneError(failures)
+        healthState = failures.isEmpty ? .loaded : .failed(healthError ?? "Could not read health.")
     }
 
     // MARK: - Run inspector

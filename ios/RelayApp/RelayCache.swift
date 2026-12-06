@@ -78,12 +78,35 @@ final class RelayCache {
 
     /// Cache keys. One namespace per dataset so pruning one cannot touch
     /// another.
+    ///
+    /// Every key is also namespaced by company. A board key can be pointed
+    /// at a different company from Settings, and a saved list from the
+    /// company that was left must never paint under the company that was
+    /// opened — that is a reader showing one company's work under another
+    /// company's name.
     enum Key {
-        static func board(_ view: ReaderBoardView) -> String { "board-\(view.rawValue)" }
-        static let queue = "queue"
-        static let reference = "reference"
-        static func context(_ issueID: String) -> String { "context-\(issueID)" }
-        static let contextPrefix = "context-"
+        /// The namespace used before a company id is known. Nothing is
+        /// written under it in practice: the store binds a company before
+        /// its first read or write.
+        static let unnamed = "no-company"
+
+        static func namespace(_ companyID: String) -> String {
+            companyID.isEmpty ? unnamed : companyID
+        }
+
+        static func board(_ view: ReaderBoardView, namespace: String = unnamed) -> String {
+            "\(namespace)-board-\(view.rawValue)"
+        }
+
+        static func queue(namespace: String = unnamed) -> String { "\(namespace)-queue" }
+
+        static func reference(namespace: String = unnamed) -> String { "\(namespace)-reference" }
+
+        static func context(_ issueID: String, namespace: String = unnamed) -> String {
+            "\(namespace)-context-\(issueID)"
+        }
+
+        static func contextPrefix(namespace: String = unnamed) -> String { "\(namespace)-context-" }
     }
 
     /// The file a key lives in. Exposed for the tests that prove a corrupt
@@ -129,14 +152,29 @@ final class RelayCache {
         try? fileManager.removeItem(at: directory)
     }
 
+    /// Drop every saved value for one company, leaving the other companies'
+    /// copies on disk.
+    ///
+    /// Signing out of one company must not throw away the saved copy of
+    /// another one the same phone can still open.
+    func removeNamespace(_ namespace: String) {
+        let prefix = Self.sanitize("\(namespace)-")
+        guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names where name.hasPrefix(prefix) {
+            try? fileManager.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
     /// Keep the newest `keeping` issue contexts and drop the rest.
     ///
     /// A retention policy, not a prune script: the reader never has to
     /// remember to clean up after itself.
     @discardableResult
-    func pruneContexts(keeping: Int = RelayCache.contextLimit) -> Int {
+    func pruneContexts(keeping: Int = RelayCache.contextLimit,
+                       prefix: String = Key.contextPrefix()) -> Int {
         guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return 0 }
-        let contextFiles = names.filter { $0.hasPrefix(Key.contextPrefix) && $0.hasSuffix(".json") }
+        let filePrefix = Self.sanitize(prefix)
+        let contextFiles = names.filter { $0.hasPrefix(filePrefix) && $0.hasSuffix(".json") }
         guard contextFiles.count > keeping else { return 0 }
 
         let dated: [(name: String, fetchedAt: Date)] = contextFiles.compactMap { name in
@@ -171,7 +209,7 @@ final class RelayCache {
     /// key of `context/../../etc/passwd` keeps its `..` segments and a
     /// relative path survives sanitization. Ids from the board are UUIDs and
     /// identifiers, but a key is not a place to trust input.
-    private static func sanitize(_ key: String) -> String {
+    static func sanitize(_ key: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         return String(key.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" })
     }

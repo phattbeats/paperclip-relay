@@ -276,8 +276,29 @@ jobs:
           sleep 12
           capture "screenshots/reader.png" || echo "capture failed: reader"
 
+          # One capture per Ops sub-pane. These four panes moved onto
+          # RelayStore, and the claim that they still show what the board
+          # shows is only worth anything with a picture of each of them
+          # against the live board (PHA-5759).
+          for pane in spend people timeline health; do
+            xcrun simctl terminate "$UDID" tech.phatt.papercliprelay >/dev/null 2>&1 || true
+            printf '{"baseURL":"%s","companyId":"%s","boardToken":"%s","initialTab":"ops","initialConsolePane":"%s"}' \
+              "$RELAY_BASE_URL" "$RELAY_COMPANY_ID" "$RELAY_BOARD_TOKEN" "$pane" \
+              > "$CONTAINER/Documents/relay-config.json"
+            SIMCTL_CHILD_RELAY_BASE_URL="$RELAY_BASE_URL" \
+            SIMCTL_CHILD_RELAY_COMPANY_ID="$RELAY_COMPANY_ID" \
+            SIMCTL_CHILD_RELAY_BOARD_TOKEN="$RELAY_BOARD_TOKEN" \
+            SIMCTL_CHILD_RELAY_INITIAL_TAB="ops" \
+            SIMCTL_CHILD_RELAY_INITIAL_CONSOLE_PANE="$pane" \
+              xcrun simctl launch "$UDID" tech.phatt.papercliprelay
+            sleep 15
+            capture "screenshots/ops-$pane.png" || echo "capture failed: ops-$pane"
+          done
+          ls -la screenshots/
+
           # Keep release verification within the public macOS execution window:
-          # the three primary surfaces plus the issue reader are the evidence.
+          # the three primary surfaces, the issue reader and the four Ops
+          # sub-panes are the evidence.
 
       - name: Upload the screenshots
         uses: actions/upload-artifact@v4

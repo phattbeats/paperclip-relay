@@ -85,4 +85,54 @@ final class RelayCacheTests: XCTestCase {
         XCTAssertFalse(RelayCachePolicy.isStale(fetchedAt: now.addingTimeInterval(-60), now: now))
         XCTAssertTrue(RelayCachePolicy.isStale(fetchedAt: now.addingTimeInterval(-3600), now: now))
     }
+
+    /// Two companies on one phone must not read each other's saved board.
+    /// The namespace is the whole reason this cannot happen.
+    func testTwoCompaniesDoNotShareAKey() throws {
+        let companyA = RelayCache.Key.namespace("company-a")
+        let companyB = RelayCache.Key.namespace("company-b")
+
+        XCTAssertTrue(cache.write(["a"], key: RelayCache.Key.board(.active, namespace: companyA)))
+        XCTAssertTrue(cache.write(["b"], key: RelayCache.Key.board(.active, namespace: companyB)))
+
+        XCTAssertEqual(cache.read(RelayCache.Key.board(.active, namespace: companyA), as: [String].self)?.value, ["a"])
+        XCTAssertEqual(cache.read(RelayCache.Key.board(.active, namespace: companyB), as: [String].self)?.value, ["b"])
+    }
+
+    /// Pruning one company's contexts must not delete another company's.
+    func testPruneOnlyTouchesItsOwnNamespace() throws {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let companyA = RelayCache.Key.namespace("company-a")
+        let companyB = RelayCache.Key.namespace("company-b")
+        for index in 0..<4 {
+            cache.write(ReaderIssueContext(loading: false),
+                        key: RelayCache.Key.context("issue-\(index)", namespace: companyA),
+                        fetchedAt: base.addingTimeInterval(TimeInterval(index) * 60))
+            cache.write(ReaderIssueContext(loading: false),
+                        key: RelayCache.Key.context("issue-\(index)", namespace: companyB),
+                        fetchedAt: base.addingTimeInterval(TimeInterval(index) * 60))
+        }
+
+        let dropped = cache.pruneContexts(keeping: 2, prefix: RelayCache.Key.contextPrefix(namespace: companyA))
+        XCTAssertEqual(dropped, 2)
+        XCTAssertNil(cache.read(RelayCache.Key.context("issue-0", namespace: companyA), as: ReaderIssueContext.self))
+        for index in 0..<4 {
+            XCTAssertNotNil(cache.read(RelayCache.Key.context("issue-\(index)", namespace: companyB),
+                                       as: ReaderIssueContext.self),
+                            "another company's context must survive this company's prune")
+        }
+    }
+
+    /// Signing out of one company must not throw away another's saved copy.
+    func testRemoveNamespaceLeavesOtherCompaniesAlone() throws {
+        let companyA = RelayCache.Key.namespace("company-a")
+        let companyB = RelayCache.Key.namespace("company-b")
+        cache.write(["a"], key: RelayCache.Key.queue(namespace: companyA))
+        cache.write(["b"], key: RelayCache.Key.queue(namespace: companyB))
+
+        cache.removeNamespace(companyA)
+
+        XCTAssertNil(cache.read(RelayCache.Key.queue(namespace: companyA), as: [String].self))
+        XCTAssertEqual(cache.read(RelayCache.Key.queue(namespace: companyB), as: [String].self)?.value, ["b"])
+    }
 }

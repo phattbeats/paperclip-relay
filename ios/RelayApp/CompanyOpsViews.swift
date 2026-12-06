@@ -11,38 +11,30 @@ import SwiftUI
 
 struct CompanySpendView: View {
     @EnvironmentObject private var session: SessionStore
-    @EnvironmentObject private var board: BoardStore
+    @EnvironmentObject private var store: RelayStore
 
-    @State private var summary: SpendSummary?
-    @State private var byAgent: [SpendByAgent] = []
-    @State private var byProject: [SpendByProject] = []
-    @State private var byProvider: [SpendByProvider] = []
-    @State private var windows: [WindowSpend] = []
-    @State private var budgets: BudgetsOverview?
-    @State private var error: String?
-    @State private var loading = false
     @State private var showBudget = false
 
     var body: some View {
         List {
-            SpendSummarySection(summary: summary)
-            BudgetPolicySection(policies: budgets?.policies ?? [])
-            AgentCostSection(rows: byAgent)
-            ProjectCostSection(rows: byProject)
-            ProviderCostSection(rows: byProvider)
-            WindowSpendSection(rows: windows)
+            SpendSummarySection(summary: store.spend.summary)
+            BudgetPolicySection(policies: store.spend.budgets?.policies ?? [])
+            AgentCostSection(rows: store.spend.byAgent)
+            ProjectCostSection(rows: store.spend.byProject)
+            ProviderCostSection(rows: store.spend.byProvider)
+            WindowSpendSection(rows: store.spend.windows)
             budgetButton
-            OpsErrorSection(error: error)
+            OpsErrorSection(error: store.spendError)
         }
         .overlay {
-            if loading && summary == nil {
+            if store.spendState == .loading && store.spend.summary == nil {
                 ProgressView("Reading the ledger…")
             }
         }
         .refreshable { await load() }
         .task { await load() }
         .sheet(isPresented: $showBudget) {
-            MonthlyBudgetView(currentCents: summary?.budgetCents ?? 0) { cents in
+            MonthlyBudgetView(currentCents: store.spend.summary?.budgetCents ?? 0) { cents in
                 await applyBudget(cents)
             }
         }
@@ -60,56 +52,11 @@ struct CompanySpendView: View {
 
     private func load() async {
         guard session.credentials.isConfigured else { return }
-        loading = true
-        defer { loading = false }
-        let auth = session.credentials
-
-        async let summaryResult: Result<SpendSummary, Error> = Self.capture { try await BoardService().spendSummary(auth: auth) }
-        async let agentResult: Result<[SpendByAgent], Error> = Self.capture { try await BoardService().spendByAgent(auth: auth) }
-        async let projectResult: Result<[SpendByProject], Error> = Self.capture { try await BoardService().spendByProject(auth: auth) }
-        async let providerResult: Result<[SpendByProvider], Error> = Self.capture { try await BoardService().spendByProvider(auth: auth) }
-        async let windowResult: Result<[WindowSpend], Error> = Self.capture { try await BoardService().spendWindows(auth: auth) }
-        async let budgetResult: Result<BudgetsOverview, Error> = Self.capture { try await BoardService().budgets(auth: auth) }
-
-        let loadedSummary = await summaryResult
-        let loadedAgents = await agentResult
-        let loadedProjects = await projectResult
-        let loadedProviders = await providerResult
-        let loadedWindows = await windowResult
-        let loadedBudgets = await budgetResult
-
-        var failures: [String] = []
-        if case .success(let value) = loadedSummary { summary = value }
-        if case .failure(let failure) = loadedSummary { failures.append("spend: \(OpsFailure.message(failure))") }
-        if case .success(let value) = loadedAgents { byAgent = value }
-        if case .success(let value) = loadedProjects { byProject = value }
-        if case .success(let value) = loadedProviders { byProvider = value }
-        if case .success(let value) = loadedWindows { windows = value }
-        if case .success(let value) = loadedBudgets { budgets = value }
-
-        error = failures.isEmpty ? nil : failures.joined(separator: "\n")
+        await store.loadSpend(auth: session.credentials)
     }
 
     private func applyBudget(_ cents: Int) async {
-        do {
-            try await BoardService().setMonthlyBudget(cents: cents, auth: session.credentials)
-            board.bannerIsError = false
-            board.banner = "Monthly budget set to \(OpsFormat.money(Double(cents)))."
-            await load()
-        } catch {
-            board.bannerIsError = true
-            board.banner = OpsFailure.message(error)
-        }
-    }
-
-    /// One endpoint failing must not blank the whole pane, so each call is
-    /// captured on its own and the failures are reported together.
-    private static func capture<T>(_ work: @escaping () async throws -> T) async -> Result<T, Error> {
-        do {
-            return .success(try await work())
-        } catch {
-            return .failure(error)
-        }
+        _ = await store.setMonthlyBudget(cents: cents, auth: session.credentials)
     }
 }
 
@@ -316,20 +263,18 @@ private struct OpsCostRow: View {
 
 struct CompanyPeopleView: View {
     @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var store: RelayStore
 
-    @State private var members: CompanyMembers?
-    @State private var error: String?
-    @State private var loading = false
     @State private var selectedMember: CompanyMembers.Member?
 
     var body: some View {
         List {
-            PeopleAccessSection(access: members?.access)
-            PeopleMemberSection(members: members?.members ?? [], onSelect: { selectedMember = $0 })
-            OpsErrorSection(error: error)
+            PeopleAccessSection(access: store.people.members?.access)
+            PeopleMemberSection(members: store.people.members?.members ?? [], onSelect: { selectedMember = $0 })
+            OpsErrorSection(error: store.peopleError)
         }
         .overlay {
-            if loading && members == nil {
+            if store.peopleState == .loading && store.people.members == nil {
                 ProgressView("Reading the roster…")
             }
         }
@@ -342,14 +287,7 @@ struct CompanyPeopleView: View {
 
     private func load() async {
         guard session.credentials.isConfigured else { return }
-        loading = true
-        defer { loading = false }
-        do {
-            members = try await BoardService().members(auth: session.credentials)
-            error = nil
-        } catch let loadError {
-            error = OpsFailure.message(loadError)
-        }
+        await store.loadPeople(auth: session.credentials)
     }
 }
 
@@ -413,7 +351,7 @@ private struct PeopleMemberRow: View {
 
 private struct MemberDetailView: View {
     @EnvironmentObject private var session: SessionStore
-    @EnvironmentObject private var board: BoardStore
+    @EnvironmentObject private var store: RelayStore
     @Environment(\.dismiss) private var dismiss
 
     let member: CompanyMembers.Member
@@ -444,6 +382,13 @@ private struct MemberDetailView: View {
                 }
 
                 MemberGrantSection(grants: member.grants ?? [])
+
+                // The sheet is its own screen, so the store's message
+                // surface — which lives on the console behind it — cannot
+                // report a failed role change. Say it here instead.
+                if store.messageIsError, let message = store.message {
+                    Section { Text(message).font(.footnote).foregroundColor(.red) }
+                }
             }
             .navigationTitle(member.user?.name ?? "Member")
             .toolbar {
@@ -464,15 +409,9 @@ private struct MemberDetailView: View {
     private func changeRole(to role: String) async {
         working = true
         defer { working = false }
-        do {
-            try await BoardService().updateMemberRole(memberId: member.id, role: role, auth: session.credentials)
-            board.bannerIsError = false
-            board.banner = "Role set to \(role)."
+        if await store.updateMemberRole(memberID: member.id, role: role, auth: session.credentials) {
             onChanged()
             dismiss()
-        } catch {
-            board.bannerIsError = true
-            board.banner = OpsFailure.message(error)
         }
     }
 }
@@ -507,12 +446,13 @@ private struct MemberGrantSection: View {
 
 struct CompanyTimelineView: View {
     @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var store: RelayStore
 
-    @State private var timeline: CompanyTimeline?
     @State private var mode = "runs"
-    @State private var error: String?
-    @State private var loading = false
     @State private var inspectedRun: RunInspectorTarget?
+
+    private var timeline: CompanyTimeline? { store.timeline.timeline }
+    private var loading: Bool { store.timelineState == .loading }
 
     var body: some View {
         List {
@@ -535,7 +475,7 @@ struct CompanyTimelineView: View {
                                 })
             TimelineEventsSection(mode: mode, events: timeline?.events ?? [], actors: timeline?.actors ?? [], loading: loading)
             TimelinePaginationSection(pagination: timeline?.pagination)
-            OpsErrorSection(error: error)
+            OpsErrorSection(error: store.timelineError)
         }
         .overlay {
             if loading && timeline == nil {
@@ -551,23 +491,16 @@ struct CompanyTimelineView: View {
 
     private func load() async {
         guard session.credentials.isConfigured else { return }
-        loading = true
-        defer { loading = false }
-        do {
-            timeline = try await BoardService().timeline(auth: session.credentials)
-            error = nil
-            if let launchRun = SessionStore.launchRun, inspectedRun == nil {
-                // Screenshot automation asks for `latest` rather than scraping
-                // the board independently. It exercises the same timeline
-                // data path a phone uses and avoids a second CDN-sensitive call.
-                if launchRun == "latest", let span = timeline?.spans?.first(where: { $0.runId != nil }), let runId = span.runId {
-                    inspectedRun = RunInspectorTarget(runId: runId, issueIdentifier: span.issueIdentifier)
-                } else if launchRun != "latest" {
-                    inspectedRun = RunInspectorTarget(runId: launchRun, issueIdentifier: nil)
-                }
+        await store.loadTimeline(auth: session.credentials)
+        if let launchRun = SessionStore.launchRun, inspectedRun == nil {
+            // Screenshot automation asks for `latest` rather than scraping
+            // the board independently. It exercises the same timeline
+            // data path a phone uses and avoids a second CDN-sensitive call.
+            if launchRun == "latest", let span = timeline?.spans?.first(where: { $0.runId != nil }), let runId = span.runId {
+                inspectedRun = RunInspectorTarget(runId: runId, issueIdentifier: span.issueIdentifier)
+            } else if launchRun != "latest" {
+                inspectedRun = RunInspectorTarget(runId: launchRun, issueIdentifier: nil)
             }
-        } catch let loadError {
-            error = OpsFailure.message(loadError)
         }
     }
 }
@@ -715,25 +648,20 @@ private enum OpsActors {
 
 struct CompanyHealthView: View {
     @EnvironmentObject private var session: SessionStore
-
-    @State private var dashboard: CompanyDashboard?
-    @State private var observability: ObservabilityStatus?
-    @State private var quota: [QuotaReport] = []
-    @State private var error: String?
-    @State private var loading = false
+    @EnvironmentObject private var store: RelayStore
 
     var body: some View {
         List {
-            HealthAgentSection(dashboard: dashboard)
-            HealthWorkSection(dashboard: dashboard)
-            HealthRunsSection(dashboard: dashboard)
-            HealthBudgetSection(dashboard: dashboard)
-            HealthObservabilitySection(status: observability)
-            HealthQuotaSection(reports: quota)
-            OpsErrorSection(error: error)
+            HealthAgentSection(dashboard: store.health.dashboard)
+            HealthWorkSection(dashboard: store.health.dashboard)
+            HealthRunsSection(dashboard: store.health.dashboard)
+            HealthBudgetSection(dashboard: store.health.dashboard)
+            HealthObservabilitySection(status: store.health.observability)
+            HealthQuotaSection(reports: store.health.quota)
+            OpsErrorSection(error: store.healthError)
         }
         .overlay {
-            if loading && dashboard == nil {
+            if store.healthState == .loading && store.health.dashboard == nil {
                 ProgressView("Reading health…")
             }
         }
@@ -743,33 +671,7 @@ struct CompanyHealthView: View {
 
     private func load() async {
         guard session.credentials.isConfigured else { return }
-        loading = true
-        defer { loading = false }
-        let auth = session.credentials
-
-        async let dashboardResult: Result<CompanyDashboard, Error> = Self.capture { try await BoardService().dashboard(auth: auth) }
-        async let observabilityResult: Result<ObservabilityStatus, Error> = Self.capture { try await BoardService().observability(auth: auth) }
-        async let quotaResult: Result<[QuotaReport], Error> = Self.capture { try await BoardService().quotaWindows(auth: auth) }
-
-        let loadedDashboard = await dashboardResult
-        let loadedObservability = await observabilityResult
-        let loadedQuota = await quotaResult
-
-        var failures: [String] = []
-        if case .success(let value) = loadedDashboard { dashboard = value }
-        if case .failure(let failure) = loadedDashboard { failures.append("dashboard: \(OpsFailure.message(failure))") }
-        if case .success(let value) = loadedObservability { observability = value }
-        if case .success(let value) = loadedQuota { quota = value }
-
-        error = failures.isEmpty ? nil : failures.joined(separator: "\n")
-    }
-
-    private static func capture<T>(_ work: @escaping () async throws -> T) async -> Result<T, Error> {
-        do {
-            return .success(try await work())
-        } catch {
-            return .failure(error)
-        }
+        await store.loadHealth(auth: session.credentials)
     }
 }
 

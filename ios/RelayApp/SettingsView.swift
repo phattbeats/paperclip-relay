@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var session: SessionStore
-    @EnvironmentObject private var board: BoardStore
+    @EnvironmentObject private var store: RelayStore
 
     @State private var companyIdDraft = ""
     @State private var tokenDraft = ""
@@ -26,12 +26,16 @@ struct SettingsView: View {
                         .font(.system(.footnote, design: .monospaced))
                     Button("Save") {
                         session.companyId = companyIdDraft
+                        // A different company id is a different board: the
+                        // saved copy of the one being left must not paint
+                        // under the new one.
+                        store.clearCache()
                         message = "Saved"
                     }
                     LabeledRow(label: "Board key", value: session.hasBoardToken ? "stored" : "none")
                     LabeledRow(label: "Session", value: session.hasSessionCookie ? "active" : "none")
                     Button("Reload board") {
-                        Task { await board.refreshAll(auth: session.credentials) }
+                        Task { await store.refresh(auth: session.credentials) }
                     }
                 }
 
@@ -42,6 +46,10 @@ struct SettingsView: View {
                     Button("Replace board key") {
                         session.setBoardToken(tokenDraft)
                         tokenDraft = ""
+                        // A different key can see a different slice of the
+                        // same company, so what the previous key read is
+                        // dropped rather than shown under the new one.
+                        store.clearCache()
                         message = "Board key saved to the Keychain"
                     }
                     .disabled(tokenDraft.isEmpty)
@@ -57,6 +65,7 @@ struct SettingsView: View {
                     Button("Sign out", role: .destructive) {
                         session.clearCredentials()
                         password = ""
+                        store.clearCache()
                         message = "Credentials cleared"
                     }
                 } header: {
@@ -114,7 +123,8 @@ struct SettingsView: View {
             session.setSessionCookie(cookie)
             password = ""
             message = "Signed in"
-            await board.refreshAll(auth: session.credentials)
+            store.clearCache()
+            await store.refresh(auth: session.credentials)
         } catch {
             message = (error as? RelayAPIError)?.errorDescription ?? error.localizedDescription
         }
