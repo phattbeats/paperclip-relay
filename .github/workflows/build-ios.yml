@@ -407,6 +407,33 @@ jobs:
           )
           PY
 
+          # The Ops console too. Its chrome — one navigation bar, one tab bar
+          # — was only ever captured on the iOS 26 lane, and the duplicate
+          # "Company" title Brandon saw on his phone did not reproduce there
+          # (PHA-5759). This is the lane that runs the 16–25 path, so it is
+          # the only automated picture of the console an older device gets.
+          xcrun simctl terminate "$UDID" tech.phatt.papercliprelay >/dev/null 2>&1 || true
+          printf '{"baseURL":"%s","companyId":"%s","boardToken":"%s","initialTab":"ops"}' \
+            "$RELAY_BASE_URL" "$RELAY_COMPANY_ID" "$RELAY_BOARD_TOKEN" \
+            > "$CONTAINER/Documents/relay-config.json"
+          SIMCTL_CHILD_RELAY_BASE_URL="$RELAY_BASE_URL" \
+          SIMCTL_CHILD_RELAY_COMPANY_ID="$RELAY_COMPANY_ID" \
+          SIMCTL_CHILD_RELAY_BOARD_TOKEN="$RELAY_BOARD_TOKEN" \
+          SIMCTL_CHILD_RELAY_INITIAL_TAB="ops" \
+            xcrun simctl launch "$UDID" tech.phatt.papercliprelay
+          sleep 25
+          python3 - "$UDID" screenshots-fallback/ops-ios16-fallback.png <<'PY'
+          import subprocess, sys
+          subprocess.run(
+              ["xcrun", "simctl", "io", sys.argv[1], "screenshot", sys.argv[2]],
+              check=True,
+              timeout=60,
+          )
+          PY
+          ls -la screenshots-fallback/
+          echo "--- launch diagnostic: ops"
+          cat "$CONTAINER/Documents/relay-launch.json" || echo "no diagnostic file"
+
       - name: Upload the fallback screenshot
         uses: actions/upload-artifact@v4
         with:
