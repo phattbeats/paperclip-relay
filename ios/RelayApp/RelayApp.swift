@@ -8,6 +8,9 @@ struct RelayApp: App {
     /// app scope prevents each tab from independently fetching the same
     /// five inbox datasets and then disagreeing about a count.
     @StateObject private var issueFilters = IssueFilterStore()
+    /// The rebuilt reader's single state owner. Legacy stores remain only
+    /// while the Ops console and Run Inspector are migrated onto it.
+    @StateObject private var relay = RelayStore()
 
     var body: some Scene {
         WindowGroup {
@@ -15,6 +18,7 @@ struct RelayApp: App {
                 .environmentObject(session)
                 .environmentObject(board)
                 .environmentObject(issueFilters)
+                .environmentObject(relay)
                 .tint(Color.accentColor)
         }
     }

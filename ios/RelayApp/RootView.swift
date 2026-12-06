@@ -2,18 +2,24 @@ import SwiftUI
 import Combine
 import UIKit
 
+/// The rebuilt application shell.
+///
+/// The product is organized around the operator's loop—triage, read, decide,
+/// advance—not around the board's endpoint groups. Decide is the default;
+/// Board is the paged browse/search surface; Ops keeps the existing company
+/// console available without competing with issue reading.
 struct RootView: View {
     @EnvironmentObject private var session: SessionStore
-    @EnvironmentObject private var board: BoardStore
+    @EnvironmentObject private var store: RelayStore
+    @Environment(\.scenePhase) private var scenePhase
 
-    /// The board's mark, drawn while the board loads.
     @State private var splashVisible = true
 
     var body: some View {
         ZStack {
             Group {
                 if session.credentials.isConfigured {
-                    MainTabs()
+                    ReaderShell()
                 } else {
                     SetupView()
                 }
@@ -29,48 +35,27 @@ struct RootView: View {
                     .transition(.opacity)
                     .zIndex(2)
             }
-
         }
         .task {
             guard session.credentials.isConfigured else { return }
             await discoverCompany()
-            await board.refreshAll(auth: session.credentials)
+            await store.refresh(auth: session.credentials)
         }
         .task { await handOffFromSplash() }
-        // The banner is drawn by each screen as a safe-area inset, so it has
-        // its own space and never covers the navigation bar or the controls
-        // underneath it. See RelayBannerView.
-        .task {
-            // The screenshot run asks for a banner on launch so the capture
-            // shows the toast in place. A human never gets one.
-            if let banner = SessionStore.launchBanner, board.banner == nil {
-                board.bannerIsError = false
-                board.banner = banner
-            }
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active, session.credentials.isConfigured else { return }
+            Task { await store.refresh(auth: session.credentials) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .relayBanner)) { note in
-            if let message = note.object as? String {
-                board.bannerIsError = true
-                board.banner = message
-            }
-        }
-        .animation(.easeOut(duration: 0.25), value: board.banner)
     }
 
-    /// Keep the board hidden for one complete mark cycle.  That guarantees
-    /// the launch state begins at the path's first keyframe and visibly hands
-    /// off only after the draw/hold/erase sequence has completed; network
-    /// speed must not skip the animation.
     private func handOffFromSplash() async {
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        try? await Task.sleep(nanoseconds: 900_000_000)
         guard !Task.isCancelled else { return }
-        withAnimation(.easeOut(duration: 0.3)) {
+        withAnimation(.easeOut(duration: 0.25)) {
             splashVisible = false
         }
     }
 
-    /// Find the company id for this board key, so the user only has to paste
-    /// a key and not a UUID.
     private func discoverCompany() async {
         guard session.companyId.isEmpty else { return }
         guard let companies = try? await BoardService().companies(auth: session.credentials),
@@ -80,90 +65,58 @@ struct RootView: View {
     }
 }
 
-struct MainTabs: View {
-    @EnvironmentObject private var session: SessionStore
-    @EnvironmentObject private var board: BoardStore
+struct ReaderShell: View {
+    @EnvironmentObject private var store: RelayStore
 
-    @State private var selection: String = MainTabs.initialTab
-
-    /// Which tab to open on launch. A launch argument can pick the
-    /// starting tab — that exists for the screenshot run, which opens the
-    /// app once per tab. A human always starts on the first tab.
-    private static var initialTab: String {
-        switch SessionStore.launchTab {
-        case "console": return "console"
-        case "inbox": return "inbox"
-        case "agents": return "agents"
-        case "approvals": return "approvals"
-        default: return "issues"
-        }
-    }
+    @State private var selection = "decide"
+    @State private var decidePath: [String] = []
+    @State private var boardPath: [String] = []
 
     var body: some View {
-        modernTabs
-    }
-
-    /// iOS 26's system TabView has the right Liquid Glass treatment without
-    /// wrapping the tab bar in a custom fake. The only explicit behavior we
-    /// add is minimization while a dense board list scrolls; iOS 16–25 keep
-    /// the stable, always-visible tab bar.
-    @ViewBuilder
-    private var modernTabs: some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            tabContents.tabBarMinimizeBehavior(.onScrollDown)
-        } else {
-            tabContents
-        }
-        #else
-        tabContents
-        #endif
-    }
-
-    private var tabContents: some View {
         TabView(selection: $selection) {
-            IssuesView()
-                .tabItem { Label("Issues", systemImage: "list.bullet.rectangle") }
-                .tag("issues")
+            NavigationStack(path: $decidePath) {
+                DecisionQueueView()
+                    .navigationDestination(for: String.self) { issueID in
+                        IssueReaderView(issueID: issueID)
+                    }
+            }
+            .tabItem { Label("Decide", systemImage: "checklist") }
+            .badge(store.queue.count)
+            .tag("decide")
 
-            ConsoleView()
-                .tabItem { Label("Company", systemImage: "chart.bar.xaxis") }
-                .tag("console")
+            NavigationStack(path: $boardPath) {
+                BoardListView()
+                    .navigationDestination(for: String.self) { issueID in
+                        IssueReaderView(issueID: issueID)
+                    }
+            }
+            .tabItem { Label("Board", systemImage: "list.bullet.rectangle") }
+            .tag("board")
 
-            InboxView()
-                .tabItem { Label("Inbox", systemImage: "tray") }
-                .badge(inboxBadge)
-                .tag("inbox")
-
-            AgentsView()
-                .tabItem { Label("Agents", systemImage: "person.2") }
-                .tag("agents")
-
-            ApprovalsView()
-                .tabItem { Label("Approvals", systemImage: "checkmark.seal") }
-                .badge(pendingApprovalCount)
-                .tag("approvals")
+            NavigationStack {
+                ConsoleView()
+            }
+            .tabItem { Label("Ops", systemImage: "building.2") }
+            .tag("ops")
         }
-        .tint(.accentColor)
-    }
-
-    /// The number of things waiting on the board user, as the board itself
-    /// counts them.
-    private var inboxBadge: Int {
-        board.attention?.deskBadgeCount ?? 0
-    }
-
-    private var pendingApprovalCount: Int {
-        board.approvals.filter { $0.status == "pending" }.count
+        .tint(RelayDesign.accent)
+        .task {
+            // The screenshot harness still opens a named surface. Humans
+            // always start on Decide.
+            switch SessionStore.launchTab {
+            case "board", "ops": selection = SessionStore.launchTab
+            default: selection = "decide"
+            }
+            if let issueID = SessionStore.launchIssue {
+                if selection == "board" { boardPath = [issueID] }
+                else if selection == "decide" { decidePath = [issueID] }
+            }
+        }
     }
 }
 
-// MARK: - Setup
-
-/// First-run screen. Two ways in:
-/// - a board API key (`pcp_board_…`), which can be minted with a long
-///   expiry and then never touched again;
-/// - email + password, which signs in for a 7-day session.
+/// First-run setup. The board key remains the preferred path because it can
+/// be long-lived; email sign-in remains available for a normal board user.
 struct SetupView: View {
     @EnvironmentObject private var session: SessionStore
 
@@ -186,7 +139,7 @@ struct SetupView: View {
                             .background(RelayDesign.accentSoft, in: Circle())
                         Text("Paperclip Relay")
                             .font(.title2.weight(.bold))
-                        Text("Operate the board from your phone.")
+                        Text("Read, decide and move work from your phone.")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                     }
@@ -227,11 +180,7 @@ struct SetupView: View {
                     Button {
                         Task { await signIn() }
                     } label: {
-                        if working {
-                            ProgressView()
-                        } else {
-                            Text("Sign in")
-                        }
+                        if working { ProgressView() } else { Text("Sign in") }
                     }
                     .disabled(email.isEmpty || password.isEmpty || working)
                 }
@@ -247,6 +196,7 @@ struct SetupView: View {
             .scrollContentBackground(.hidden)
             .relayPageBackground()
         }
+        .navigationViewStyle(.stack)
     }
 
     private func signIn() async {
@@ -254,8 +204,9 @@ struct SetupView: View {
         error = nil
         defer { working = false }
         do {
-            let service = BoardService()
-            let cookie = try await service.signIn(baseURL: session.baseURL, email: email, password: password)
+            let cookie = try await BoardService().signIn(baseURL: session.baseURL,
+                                                         email: email,
+                                                         password: password)
             session.setSessionCookie(cookie)
             session.companyId = companyId
             password = ""
