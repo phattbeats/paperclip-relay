@@ -291,8 +291,15 @@ jobs:
             SIMCTL_CHILD_RELAY_INITIAL_TAB="ops" \
             SIMCTL_CHILD_RELAY_INITIAL_CONSOLE_PANE="$pane" \
               xcrun simctl launch "$UDID" tech.phatt.papercliprelay
-            sleep 15
+            # The first pane of this loop launched straight after another
+            # capture and came back as a status bar over a black window: the
+            # frame was taken before the app painted. A pane capture is the
+            # evidence that the pane still shows what the board shows, so a
+            # blank frame must not be able to pass for one.
+            sleep 25
             capture "screenshots/ops-$pane.png" || echo "capture failed: ops-$pane"
+            echo "--- launch diagnostic: ops-$pane"
+            cat "$CONTAINER/Documents/relay-launch.json" || echo "no diagnostic file"
           done
           ls -la screenshots/
 
