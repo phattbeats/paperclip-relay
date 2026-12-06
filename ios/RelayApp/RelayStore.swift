@@ -42,7 +42,7 @@ enum ReaderBoardView: String, CaseIterable, Identifiable {
 /// reader has one queue so the user does not have to learn which endpoint a
 /// decision happened to come from.
 struct ReaderQueueItem: Codable, Identifiable, Hashable {
-    enum Kind: String {
+    enum Kind: String, Codable {
         case approval
         case question
         case review
