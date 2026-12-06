@@ -24,6 +24,12 @@ struct IssueReaderView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
+                if context.isStale {
+                    Label("Saved copy", systemImage: "clock.arrow.circlepath")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.orange)
+                }
+
                 if let issue = context.issue {
                     header(issue)
                     descriptionSection(issue)
@@ -76,17 +82,25 @@ struct IssueReaderView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            ReaderMessageView()
+            VStack(spacing: 0) {
+                ReaderStaleBanner()
+                ReaderMessageView()
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             actionBar
         }
         .task(id: issueID) {
+            // A saved copy paints first so the reader opens on content even
+            // when the board is unreachable; the live read replaces it.
+            store.restoreCachedContext(issueID: issueID)
             await store.loadContext(issueID: issueID, auth: session.credentials)
             if let issue = store.contexts[issueID]?.issue {
                 selectedStatus = issue.status
                 selectedPriority = issue.priority ?? "medium"
             }
+            // Warm the issues the reader is likely to swipe to next.
+            await store.prefetchContext(after: issueID, auth: session.credentials)
         }
         .sheet(isPresented: $showingStatus) {
             statusSheet

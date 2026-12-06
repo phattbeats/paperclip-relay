@@ -39,6 +39,9 @@ struct RootView: View {
         .task {
             guard session.credentials.isConfigured else { return }
             await discoverCompany()
+            // Paint from the saved copy first: a cold launch on a bad
+            // connection should open readable, not on a spinner.
+            store.hydrate(auth: session.credentials)
             await store.refresh(auth: session.credentials)
         }
         .task { await handOffFromSplash() }

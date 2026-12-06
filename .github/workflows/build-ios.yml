@@ -82,6 +82,14 @@ jobs:
             CODE_SIGN_IDENTITY="-" \
             build | tee build/xcodebuild-simulator.log
 
+      - name: Run the unit tests
+        # The reader's rules — cache staleness, queue deduplication and
+        # ordering, paging and prefetch — are pure logic. A green build says
+        # nothing about whether they are correct, so they run here.
+        run: |
+          chmod +x ./ios/test-ios.sh
+          ./ios/test-ios.sh
+
       - name: Package the .ipa
         # build-ios.sh already produced the .ipa on the device build. This
         # step re-checks it and fails loudly if the Payload layout is wrong,

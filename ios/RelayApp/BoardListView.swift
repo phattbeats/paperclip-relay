@@ -47,7 +47,10 @@ struct BoardListView: View {
             await store.reloadBoard(auth: session.credentials)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            ReaderMessageView()
+            VStack(spacing: 0) {
+                ReaderStaleBanner()
+                ReaderMessageView()
+            }
         }
     }
 
@@ -87,7 +90,10 @@ struct BoardListView: View {
                                        projectName: issue.projectId.flatMap { store.projectNames[$0] })
                     }
                     .onAppear {
-                        Task { await store.loadNextPageIfNeeded(after: issue, auth: session.credentials) }
+                        Task {
+                            await store.loadNextPageIfNeeded(after: issue, auth: session.credentials)
+                            await store.prefetchContext(after: issue.id, auth: session.credentials)
+                        }
                     }
                 }
             } header: {

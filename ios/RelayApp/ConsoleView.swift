@@ -6,6 +6,11 @@ import SwiftUI
 /// The console is split by the operator's question, not by the entity it
 /// lists: pulse, spend, people, log, health. Each pane reads live board
 /// data and owns its own failures.
+///
+/// The pulse pane and the three sheets below it read from `RelayStore`, the
+/// same owner the reader uses. They used to keep five datasets in `@State`
+/// and refetch on every appearance, which meant the console and the reader
+/// could disagree about the same company at the same moment.
 enum ConsolePane: String, CaseIterable, Identifiable {
     case pulse, spend, people, timeline, health
 
@@ -24,16 +29,9 @@ enum ConsolePane: String, CaseIterable, Identifiable {
 
 struct ConsoleView: View {
     @EnvironmentObject private var session: SessionStore
-    @EnvironmentObject private var board: BoardStore
+    @EnvironmentObject private var store: RelayStore
     @State private var pane: ConsolePane = ConsoleView.initialPane
 
-    @State private var dashboard: CompanyDashboard?
-    @State private var goals: [CompanyGoal] = []
-    @State private var routines: [CompanyRoutine] = []
-    @State private var activity: [CompanyActivity] = []
-    @State private var organization: [CompanyOrgNode] = []
-    @State private var loading = false
-    @State private var error: String?
     @State private var showSearch = false
     @State private var showNewIssue = false
     @State private var showSettings = false
@@ -76,9 +74,14 @@ struct ConsoleView: View {
             .sheet(isPresented: $showNewIssue) { NewCompanyIssueView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(item: $selectedRoutine) { routine in
-                RoutineDetailView(routine: routine, onChanged: { Task { await load() } })
+                RoutineDetailView(routine: routine)
             }
-            .relayBannerInset()
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    ReaderStaleBanner()
+                    ReaderMessageView()
+                }
+            }
         }
         .navigationViewStyle(.stack)
     }
@@ -94,116 +97,104 @@ struct ConsoleView: View {
     /// The pulse pane: what the company looks like right now.
     private var pulsePane: some View {
         Group {
-                if loading && dashboard == nil {
-                    ProgressView("Loading company pulse…")
-                } else {
-                    List {
-                        if let dashboard {
-                            Section("Company pulse") {
-                                HStack(spacing: 12) {
-                                    ConsoleMetric(value: "\(dashboard.agents.running)", label: "running", tint: .green)
-                                    ConsoleMetric(value: "\(dashboard.agents.error)", label: "errors", tint: dashboard.agents.error > 0 ? .red : .secondary)
-                                    ConsoleMetric(value: "\(dashboard.tasks.blocked)", label: "blocked", tint: dashboard.tasks.blocked > 0 ? .orange : .secondary)
-                                }
-                                HStack(spacing: 12) {
-                                    ConsoleMetric(value: "\(dashboard.tasks.open)", label: "open", tint: .blue)
-                                    ConsoleMetric(value: currency(dashboard.costs.monthSpendCents), label: "month spend", tint: .purple)
-                                    ConsoleMetric(value: "\(dashboard.pendingApprovals)", label: "approvals", tint: .teal)
-                                }
-
-                                if let latest = dashboard.runActivity.last {
-                                    LabeledContent("Latest runs") {
-                                        Text("\(latest.succeeded) succeeded · \(latest.failed) failed")
-                                            .foregroundColor(latest.failed > 0 ? .orange : .secondary)
-                                    }
-                                }
+            if store.opsState == .loading && store.ops.dashboard == nil {
+                ProgressView("Loading company pulse…")
+            } else {
+                List {
+                    if let dashboard = store.ops.dashboard {
+                        Section("Company pulse") {
+                            HStack(spacing: 12) {
+                                ConsoleMetric(value: "\(dashboard.agents.running)", label: "running", tint: .green)
+                                ConsoleMetric(value: "\(dashboard.agents.error)", label: "errors", tint: dashboard.agents.error > 0 ? .red : .secondary)
+                                ConsoleMetric(value: "\(dashboard.tasks.blocked)", label: "blocked", tint: dashboard.tasks.blocked > 0 ? .orange : .secondary)
                             }
-                        }
-
-                        if !goals.isEmpty {
-                            Section("Active goals") {
-                                ForEach(goals.filter { $0.status != "done" }.prefix(4)) { goal in
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(goal.title).font(.subheadline).lineLimit(2)
-                                        Text(goal.status?.capitalized ?? "Active")
-                                            .font(.caption).foregroundColor(.secondary)
-                                    }
-                                }
+                            HStack(spacing: 12) {
+                                ConsoleMetric(value: "\(dashboard.tasks.open)", label: "open", tint: .blue)
+                                ConsoleMetric(value: currency(dashboard.costs.monthSpendCents), label: "month spend", tint: .purple)
+                                ConsoleMetric(value: "\(dashboard.pendingApprovals)", label: "approvals", tint: .teal)
                             }
-                        }
 
-                        if !organization.isEmpty {
-                            Section("Organization") {
-                                ForEach(organization) { node in
-                                    OrgNodeRow(node: node, depth: 0)
+                            if let latest = dashboard.runActivity.last {
+                                LabeledContent("Latest runs") {
+                                    Text("\(latest.succeeded) succeeded · \(latest.failed) failed")
+                                        .foregroundColor(latest.failed > 0 ? .orange : .secondary)
                                 }
-                            }
-                        }
-
-                        if !routines.isEmpty {
-                            Section {
-                                ForEach(routines.filter { $0.status != "archived" }.prefix(5)) { routine in
-                                    Button { selectedRoutine = routine } label: {
-                                        HStack {
-                                            VStack(alignment: .leading, spacing: 3) {
-                                                Text(routine.title).foregroundColor(.primary).lineLimit(1)
-                                                Text(routine.status?.capitalized ?? "Active")
-                                                    .font(.caption).foregroundColor(.secondary)
-                                            }
-                                            Spacer()
-                                            Image(systemName: "chevron.right").foregroundColor(.secondary)
-                                        }
-                                    }
-                                }
-                            } header: {
-                                HStack {
-                                    Text("Routines")
-                                    Spacer()
-                                    Text("Automations").textCase(nil).font(.caption).foregroundColor(.secondary)
-                                }
-                            } footer: {
-                                Text("Manual runs require confirmation. Scheduling controls are reversible.")
-                            }
-                        }
-
-                        if !activity.isEmpty {
-                            Section("Recent activity") {
-                                ForEach(activity.prefix(5)) { event in
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(activityTitle(event)).font(.subheadline)
-                                        Text(Format.relative(event.createdAt))
-                                            .font(.caption).foregroundColor(.secondary)
-                                    }
-                                }
-                            }
-                        }
-
-                        if let error {
-                            Section {
-                                Text(error).font(.footnote).foregroundColor(.red)
                             }
                         }
                     }
-                    .refreshable { await load() }
+
+                    if !store.ops.goals.isEmpty {
+                        Section("Active goals") {
+                            ForEach(store.ops.goals.filter { $0.status != "done" }.prefix(4)) { goal in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(goal.title).font(.subheadline).lineLimit(2)
+                                    Text(goal.status?.capitalized ?? "Active")
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                    }
+
+                    if !store.ops.organization.isEmpty {
+                        Section("Organization") {
+                            ForEach(store.ops.organization) { node in
+                                OrgNodeRow(node: node, depth: 0)
+                            }
+                        }
+                    }
+
+                    if !store.ops.routines.isEmpty {
+                        Section {
+                            ForEach(store.ops.routines.filter { $0.status != "archived" }.prefix(5)) { routine in
+                                Button { selectedRoutine = routine } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(routine.title).foregroundColor(.primary).lineLimit(1)
+                                            Text(routine.status?.capitalized ?? "Active")
+                                                .font(.caption).foregroundColor(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right").foregroundColor(.secondary)
+                                    }
+                                }
+                            }
+                        } header: {
+                            HStack {
+                                Text("Routines")
+                                Spacer()
+                                Text("Automations").textCase(nil).font(.caption).foregroundColor(.secondary)
+                            }
+                        } footer: {
+                            Text("Manual runs require confirmation. Scheduling controls are reversible.")
+                        }
+                    }
+
+                    if !store.ops.activity.isEmpty {
+                        Section("Recent activity") {
+                            ForEach(store.ops.activity.prefix(5)) { event in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(activityTitle(event)).font(.subheadline)
+                                    Text(Format.relative(event.createdAt))
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                    }
+
+                    if let error = store.opsError {
+                        Section {
+                            Text(error).font(.footnote).foregroundColor(.red)
+                        }
+                    }
                 }
+                .refreshable { await load() }
+            }
         }
     }
 
     private func load() async {
         guard session.credentials.isConfigured else { return }
-        loading = true
-        defer { loading = false }
-        do {
-            async let dashboardLoad = BoardService().dashboard(auth: session.credentials)
-            async let goalsLoad = BoardService().goals(auth: session.credentials)
-            async let routinesLoad = BoardService().routines(auth: session.credentials)
-            async let activityLoad = BoardService().activity(auth: session.credentials)
-            async let organizationLoad = BoardService().organization(auth: session.credentials)
-            (dashboard, goals, routines, activity, organization) = try await (dashboardLoad, goalsLoad, routinesLoad, activityLoad, organizationLoad)
-            error = nil
-        } catch let loadError {
-            error = BoardStore.message(for: loadError)
-        }
+        await store.loadOps(auth: session.credentials)
     }
 
     private func currency(_ cents: Double?) -> String {
@@ -257,11 +248,10 @@ private struct ConsoleMetric: View {
 
 private struct RoutineDetailView: View {
     @EnvironmentObject private var session: SessionStore
-    @EnvironmentObject private var board: BoardStore
+    @EnvironmentObject private var store: RelayStore
     @Environment(\.dismiss) private var dismiss
 
     let routine: CompanyRoutine
-    let onChanged: () -> Void
     @State private var confirmRun = false
     @State private var working = false
 
@@ -310,47 +300,29 @@ private struct RoutineDetailView: View {
     private func run() async {
         working = true
         defer { working = false }
-        do {
-            try await BoardService().runRoutine(id: routine.id, auth: session.credentials)
-            board.bannerIsError = false
-            board.banner = "Routine started."
-            onChanged()
+        if await store.runRoutine(id: routine.id, auth: session.credentials) {
             dismiss()
-        } catch {
-            board.bannerIsError = true
-            board.banner = BoardStore.message(for: error)
         }
     }
 
     private func setTrigger(_ trigger: CompanyRoutine.Trigger, enabled: Bool) async {
         working = true
         defer { working = false }
-        do {
-            try await BoardService().setRoutineTrigger(id: trigger.id, enabled: enabled, auth: session.credentials)
-            board.bannerIsError = false
-            board.banner = enabled ? "Routine schedule enabled." : "Routine schedule paused."
-            onChanged()
-        } catch {
-            board.bannerIsError = true
-            board.banner = BoardStore.message(for: error)
-        }
+        _ = await store.setRoutineTrigger(id: trigger.id, enabled: enabled, auth: session.credentials)
     }
 }
 
 private struct CompanySearchView: View {
     @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var store: RelayStore
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var results: [CompanySearchResponse.Result] = []
-    @State private var searching = false
-    @State private var error: String?
 
     var body: some View {
         NavigationView {
             List {
-                if searching { ProgressView("Searching…") }
-                if let error { Text(error).foregroundColor(.red).font(.footnote) }
-                ForEach(results) { result in
+                if store.searching { ProgressView("Searching…") }
+                ForEach(store.searchResults) { result in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(result.title ?? result.type.capitalized).font(.headline)
                         if let snippet = result.snippet { Text(snippet).font(.subheadline).foregroundColor(.secondary).lineLimit(3) }
@@ -360,27 +332,16 @@ private struct CompanySearchView: View {
             }
             .navigationTitle("Search company")
             .searchable(text: $query, prompt: "Issues, comments, documents")
-            .onSubmit(of: .search) { Task { await search() } }
+            .onSubmit(of: .search) { Task { await store.search(query, auth: session.credentials) } }
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Done") { dismiss() } } }
         }
         .navigationViewStyle(.stack)
-    }
-
-    private func search() async {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { results = []; return }
-        searching = true
-        defer { searching = false }
-        do {
-            results = try await BoardService().search(auth: session.credentials, query: text).results
-            error = nil
-        } catch let searchError { error = BoardStore.message(for: searchError) }
     }
 }
 
 private struct NewCompanyIssueView: View {
     @EnvironmentObject private var session: SessionStore
-    @EnvironmentObject private var board: BoardStore
+    @EnvironmentObject private var store: RelayStore
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var description = ""
@@ -401,7 +362,7 @@ private struct NewCompanyIssueView: View {
                     }
                     Picker("Assignee", selection: $assignee) {
                         Text("Unassigned").tag("")
-                        ForEach(board.agents) { agent in Text(agent.name).tag(agent.id) }
+                        ForEach(store.agents) { agent in Text(agent.name).tag(agent.id) }
                     }
                 }
             }
@@ -420,14 +381,11 @@ private struct NewCompanyIssueView: View {
     private func create() async {
         working = true
         defer { working = false }
-        do {
-            let issue = try await BoardService().createIssue(title: title.trimmingCharacters(in: .whitespacesAndNewlines), description: description, priority: priority, assigneeAgentId: assignee.isEmpty ? nil : assignee, auth: session.credentials)
-            board.bannerIsError = false
-            board.banner = "Created \(issue.identifier ?? "issue")."
-            dismiss()
-        } catch {
-            board.bannerIsError = true
-            board.banner = BoardStore.message(for: error)
-        }
+        let created = await store.createIssue(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                              description: description,
+                                              priority: priority,
+                                              assigneeAgentId: assignee.isEmpty ? nil : assignee,
+                                              auth: session.credentials)
+        if created { dismiss() }
     }
 }

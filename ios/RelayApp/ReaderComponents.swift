@@ -296,3 +296,43 @@ struct ReaderMessageView: View {
         }
     }
 }
+
+/// The explicit stale-data state.
+///
+/// A reader that shows saved content without saying so is lying; this is the
+/// one place that says it, so the list, the queue and the issue reader cannot
+/// disagree about whether the user is looking at the board or at a copy.
+struct ReaderStaleBanner: View {
+    @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var store: RelayStore
+
+    var body: some View {
+        if let since = store.staleSince {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .foregroundColor(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(RelayCachePolicy.staleLabel(fetchedAt: since))
+                        .font(.footnote.weight(.semibold))
+                    if let reason = store.staleReason, !reason.isEmpty {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                Button("Retry") {
+                    Task { await store.refresh(auth: session.credentials) }
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+            }
+            .padding(12)
+            .relayGlassCard(radius: RelayDesign.compactRadius)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .accessibilityIdentifier("stale-banner")
+        }
+    }
+}

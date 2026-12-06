@@ -19,7 +19,7 @@ struct RunInspectorTarget: Identifiable {
 /// run record is around 300 KB on the wire. Opening one is a deliberate act.
 struct RunInspectorView: View {
     @EnvironmentObject private var session: SessionStore
-    @EnvironmentObject private var board: BoardStore
+    @EnvironmentObject private var store: RelayStore
     @Environment(\.dismiss) private var dismiss
 
     let runId: String
@@ -27,15 +27,15 @@ struct RunInspectorView: View {
     /// issue. Used as the sheet's title context.
     var issueIdentifier: String?
 
-    @State private var record: RunRecord?
-    @State private var events: [RunEvent] = []
-    @State private var log: RunLog?
-    @State private var touchedIssues: [RunIssueLink] = []
-    @State private var loading = true
-    @State private var error: String?
     @State private var tab = RunInspectorTab.detail
 
-    private let service = BoardService()
+    /// The run's state now lives in the store, keyed by run id: reopening a
+    /// run reads what is already in memory instead of re-downloading a
+    /// 300 KB record, and the reader and the console cannot hold two
+    /// different versions of the same run.
+    private var detail: ReaderRunDetail {
+        store.runs[runId] ?? ReaderRunDetail()
+    }
 
     enum RunInspectorTab: String, CaseIterable, Identifiable {
         case detail, events, log
@@ -54,7 +54,7 @@ struct RunInspectorView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if loading && record == nil {
+                if detail.loading && detail.record == nil {
                     ProgressView("Reading the run…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -92,7 +92,7 @@ struct RunInspectorView: View {
 
     private var detailTab: some View {
         List {
-            if let record {
+            if let record = detail.record {
                 Section("State") {
                     RunStateRow(label: "Status", value: record.status?.replacingOccurrences(of: "_", with: " ") ?? "—")
                     if let phase = record.execution?.label ?? record.execution?.phase {
@@ -160,7 +160,7 @@ struct RunInspectorView: View {
                 }
 
                 Section("Run") {
-                    RunStateRow(label: "Agent", value: board.agentById[record.agentId ?? ""]?.name ?? (record.agentId ?? "—"))
+                    RunStateRow(label: "Agent", value: store.agentById[record.agentId ?? ""]?.name ?? (record.agentId ?? "—"))
                     RunStateRow(label: "Started", value: Format.absolute(record.startedAt))
                     if let finished = record.finishedAt {
                         RunStateRow(label: "Finished", value: Format.absolute(finished))
@@ -175,9 +175,9 @@ struct RunInspectorView: View {
                     }
                 }
 
-                if !touchedIssues.isEmpty {
+                if !detail.issues.isEmpty {
                     Section("Issues touched") {
-                        ForEach(touchedIssues) { link in
+                        ForEach(detail.issues) { link in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(link.identifier ?? link.issueId).font(.subheadline.weight(.medium))
                                 if let title = link.title {
@@ -189,10 +189,10 @@ struct RunInspectorView: View {
                 }
             }
 
-            if let error {
+            if let error = detail.error {
                 Section {
                     Text(error).font(.footnote).foregroundColor(.red)
-                    Button("Retry") { Task { await load() } }
+                    Button("Retry") { Task { await store.loadRun(id: runId, auth: session.credentials, force: true) } }
                 }
             }
         }
@@ -202,10 +202,10 @@ struct RunInspectorView: View {
 
     private var eventsTab: some View {
         List {
-            if events.isEmpty && !loading {
+            if detail.events.isEmpty && !detail.loading {
                 Section { Text("This run recorded no events.").font(.footnote).foregroundColor(.secondary) }
             }
-            ForEach(events) { event in
+            ForEach(detail.events) { event in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(event.eventType ?? "event")
@@ -229,7 +229,7 @@ struct RunInspectorView: View {
 
     private var logTab: some View {
         List {
-            let lines = log?.lines ?? []
+            let lines = detail.log?.lines ?? []
             if lines.isEmpty {
                 Section { Text("No log for this run.").font(.footnote).foregroundColor(.secondary) }
             } else {
@@ -251,26 +251,7 @@ struct RunInspectorView: View {
     // MARK: - Loading
 
     private func load() async {
-        loading = true
-        error = nil
-        let auth = session.credentials
-        do {
-            // The events and log are fetched alongside the record, but each
-            // one owns its own failure: a run whose log has been rotated
-            // away is still worth inspecting.
-            async let recordLoad = service.run(id: runId, auth: auth)
-            async let eventsLoad = service.runEvents(id: runId, auth: auth)
-            async let logLoad = service.runLog(id: runId, auth: auth)
-            async let issuesLoad = service.runIssues(id: runId, auth: auth)
-
-            record = try await recordLoad
-            events = (try? await eventsLoad) ?? []
-            log = try? await logLoad
-            touchedIssues = (try? await issuesLoad) ?? []
-        } catch {
-            self.error = OpsFailure.message(error)
-        }
-        loading = false
+        await store.loadRun(id: runId, auth: session.credentials)
     }
 
 }
