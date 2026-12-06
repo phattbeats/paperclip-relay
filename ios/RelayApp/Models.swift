@@ -97,21 +97,6 @@ struct IssueComment: Codable, Identifiable, Hashable {
     let origin: String?
 }
 
-struct LiveRun: Codable, Identifiable, Hashable {
-    let id: String
-    let agentId: String?
-    let agentName: String?
-    let issueId: String?
-    let status: String?
-    let startedAt: String?
-    let finishedAt: String?
-    let currentStatusMessage: String?
-    let currentToolName: String?
-    let lastAssistantSnippet: String?
-    let scopeKind: String?
-    let invocationSource: String?
-}
-
 struct Approval: Codable, Identifiable, Hashable {
     let id: String
     let type: String
@@ -446,14 +431,6 @@ struct AdapterModel: Codable, Identifiable, Hashable {
     let label: String?
 }
 
-/// The board user's own inbox: the work waiting on them.
-struct InboxPayload: Codable, Hashable {
-    let userId: String?
-    let issues: [Issue]?
-    let contextIssues: [Issue]?
-    let failureIssueIds: [String]?
-}
-
 struct AttentionSubject: Codable, Hashable {
     let kind: String?
     let id: String
@@ -516,50 +493,6 @@ struct AttentionItem: Codable, Identifiable, Hashable {
         case "recovery_action": return "Recovery"
         default: return sourceKind.replacingOccurrences(of: "_", with: " ").capitalized
         }
-    }
-}
-
-/// An issue-thread interaction waiting on the board user, paired with the
-/// attention item that surfaced it.
-///
-/// The attention feed does not carry the interaction's questions — it names
-/// the interaction and the issue it belongs to. The questions come from
-/// `GET /api/issues/{id}/interactions`.
-struct PendingInteraction: Identifiable, Hashable {
-    let id: String
-    /// The issue the question is on. The board names it in the attention
-    /// item's subject metadata, and it is the id the answer route needs.
-    let issueID: String?
-    let issueIdentifier: String?
-    let issueTitle: String?
-    let title: String?
-    let kind: String?
-    let severity: String?
-    let verbs: [DecisionVerb]
-
-    init(item: AttentionItem) {
-        self.id = item.subject?.id ?? item.id
-        self.issueID = item.issueID
-        self.issueIdentifier = item.relatedIssue?.identifier
-        self.issueTitle = item.relatedIssue?.title
-        self.title = item.subject?.title
-        self.kind = item.subject?.metadata?.kind
-        self.severity = item.severity
-        self.verbs = item.decisionVerbs ?? []
-    }
-
-    /// The Issues tab reads the filter store's narrow attention projection.
-    /// It contains the same interaction contract as the shared board feed,
-    /// without making a duplicate request just to render decision cards.
-    init(attentionItem item: AttentionFeedItem) {
-        self.id = item.subject?.id ?? item.id
-        self.issueID = item.issue?.id
-        self.issueIdentifier = item.issue?.identifier
-        self.issueTitle = item.issue?.title
-        self.title = item.subject?.title
-        self.kind = item.subject?.metadata?.kind
-        self.severity = nil
-        self.verbs = item.decisionVerbs ?? []
     }
 }
 

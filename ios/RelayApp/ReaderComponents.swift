@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// A dense issue row for the Board surface.
 ///
@@ -333,6 +334,102 @@ struct ReaderStaleBanner: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .accessibilityIdentifier("stale-banner")
+        }
+    }
+}
+
+/// Status pill. The board's status vocabulary is fixed, so this is a
+/// fixed map rather than a colour scale — a status should look the same
+/// every time it appears.
+struct StatusBadge: View {
+    let status: String
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.bold))
+            .foregroundColor(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.14), in: Capsule())
+    }
+
+    private var label: String {
+        status.replacingOccurrences(of: "_", with: " ")
+    }
+
+    private var color: Color {
+        switch status {
+        case "done": return .green
+        case "in_progress": return .blue
+        case "in_review": return .purple
+        case "blocked": return .red
+        case "todo": return .orange
+        case "monitoring": return .teal
+        case "cancelled": return .secondary
+        default: return .secondary
+        }
+    }
+}
+
+/// One attachment, with its image shown inline when the board will serve
+/// one.
+struct AttachmentRow: View {
+    let attachment: Attachment
+    let auth: Credentials
+
+    @State private var image: UIImage?
+    @State private var loading = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: attachment.isImage ? "photo" : "paperclip")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text(attachment.displayName)
+                    .font(.callout)
+                    .lineLimit(2)
+                Spacer()
+                if !attachment.sizeLabel.isEmpty {
+                    Text(attachment.sizeLabel)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
+            if attachment.isImage {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: 260)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                } else if loading {
+                    ProgressView()
+                } else if failed {
+                    Text("The preview could not be loaded.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        .task { await loadImage() }
+    }
+
+    private func loadImage() async {
+        guard attachment.isImage, image == nil, !failed else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let data = try await BoardService().attachmentContent(id: attachment.id, auth: auth)
+            guard let decoded = UIImage(data: data) else {
+                failed = true
+                return
+            }
+            image = decoded
+        } catch {
+            failed = true
         }
     }
 }

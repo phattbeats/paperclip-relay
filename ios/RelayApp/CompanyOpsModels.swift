@@ -329,9 +329,8 @@ enum OpsFormat {
 
 /// One place to turn a thrown error into text a phone can show.
 ///
-/// This does the formatting itself rather than leaning on BoardStore: that
-/// type is main-actor isolated, and these panes read errors from async
-/// work that is not on the main actor.
+/// `RelayStore` has the same formatter for its own surfaces; this one stays
+/// for the panes' own error text, which is read off the main actor.
 enum OpsFailure {
     static func message(_ error: Error) -> String {
         (error as? RelayAPIError)?.errorDescription ?? error.localizedDescription
