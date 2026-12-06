@@ -305,9 +305,11 @@ struct IssueReaderView: View {
                         }
                     }
                 }
-                Section("Note") {
+                Section {
                     TextField("Optional note", text: $statusNote, axis: .vertical)
                         .lineLimit(2...6)
+                } header: {
+                    Text("Note")
                 } footer: {
                     Text("The note travels in the same write as the status change, which the board requires for review decisions.")
                 }
