@@ -36,10 +36,6 @@ final class BoardService {
         try await client.get("/api/issues/\(issueId)/comments", auth: auth, as: [IssueComment].self)
     }
 
-    func liveRuns(auth: Credentials) async throws -> [LiveRun] {
-        try await client.get(companyPath("/live-runs", auth.companyId), auth: auth, as: [LiveRun].self)
-    }
-
     func approvals(auth: Credentials, status: String = "pending") async throws -> [Approval] {
         try await client.get(companyPath("/approvals", auth.companyId),
                              query: [URLQueryItem(name: "status", value: status)],
@@ -52,7 +48,8 @@ final class BoardService {
     /// The live views are `mine`, `unassigned`, `company`, `archived` and
     /// `all`. The web UI's own inbox tab names (mine/unread/blocked/recent/
     /// everything) are a client-side composition over several sources, not
-    /// server views — so the app derives them itself in `InboxView`.
+    /// server views — the reader's queue is the phone's composition over
+    /// this feed, the approvals list and the open decisions.
     func attention(auth: Credentials, view: String = "mine", limit: Int = 100) async throws -> AttentionResponse {
         try await client.get(companyPath("/attention", auth.companyId),
                              query: [
@@ -61,11 +58,6 @@ final class BoardService {
                              ],
                              auth: auth,
                              as: AttentionResponse.self)
-    }
-
-    /// The board user's own inbox: the issues waiting on them.
-    func inbox(auth: Credentials) async throws -> InboxPayload {
-        try await client.get(companyPath("/inbox/mine", auth.companyId), auth: auth, as: InboxPayload.self)
     }
 
     /// The issue list, filtered the way the board filters it.
