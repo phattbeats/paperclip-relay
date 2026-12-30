@@ -285,4 +285,7 @@ struct Credentials {
         let hasCookie = sessionCookie?.isEmpty == false
         return !baseURL.isEmpty && (hasToken || hasCookie)
     }
+
+    /// Signed in and pointed at a company: enough to read the board.
+    var isReady: Bool { isConfigured && !companyId.isEmpty }
 }

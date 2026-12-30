@@ -18,6 +18,11 @@ struct Company: Codable, Identifiable, Hashable {
     let name: String?
     let issuePrefix: String?
     let status: String?
+
+    /// The company to open when none was typed in.
+    static func preferred(in companies: [Company]) -> Company? {
+        companies.first { $0.issuePrefix == "PHA" } ?? companies.first
+    }
 }
 
 struct Agent: Codable, Identifiable, Hashable {

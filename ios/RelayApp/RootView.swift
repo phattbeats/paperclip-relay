@@ -18,8 +18,10 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Group {
-                if session.credentials.isConfigured {
+                if session.credentials.isReady {
                     ReaderShell()
+                } else if session.credentials.isConfigured {
+                    CompanyLookupView()
                 } else {
                     SetupView()
                 }
@@ -36,9 +38,10 @@ struct RootView: View {
                     .zIndex(2)
             }
         }
-        .task {
-            guard session.credentials.isConfigured else { return }
-            await discoverCompany()
+        // Keyed on the company rather than run once at launch: a sign-in
+        // finishes after launch, and the board has to load then too.
+        .task(id: session.credentials.isReady ? session.companyId : "") {
+            guard session.credentials.isReady else { return }
             // Paint from the saved copy first: a cold launch on a bad
             // connection should open readable, not on a spinner.
             store.hydrate(auth: session.credentials)
@@ -46,7 +49,7 @@ struct RootView: View {
         }
         .task { await handOffFromSplash() }
         .onChange(of: scenePhase) { phase in
-            guard phase == .active, session.credentials.isConfigured else { return }
+            guard phase == .active, session.credentials.isReady else { return }
             Task { await store.refresh(auth: session.credentials) }
         }
     }
@@ -58,13 +61,53 @@ struct RootView: View {
             splashVisible = false
         }
     }
+}
 
-    private func discoverCompany() async {
-        guard session.companyId.isEmpty else { return }
-        guard let companies = try? await BoardService().companies(auth: session.credentials),
-              !companies.isEmpty else { return }
-        let company = companies.first(where: { $0.issuePrefix == "PHA" }) ?? companies[0]
-        session.companyId = company.id
+/// Signed in, but the company is not known yet.
+///
+/// Every board route carries the company ID. With a blank one the server
+/// answers "API route not found" for each pane, so nothing that reads the
+/// board is shown until the ID is in hand.
+struct CompanyLookupView: View {
+    @EnvironmentObject private var session: SessionStore
+
+    @State private var attempt = 0
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: 16) {
+            if let error {
+                Text("Could not find your company")
+                    .font(.headline)
+                Text(error)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Try again") { attempt += 1 }
+                Button("Sign out", role: .destructive) { session.clearCredentials() }
+            } else {
+                ProgressView("Finding your company")
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .relayPageBackground()
+        .task(id: attempt) { await lookUp() }
+    }
+
+    private func lookUp() async {
+        error = nil
+        do {
+            let companies = try await BoardService().companies(auth: session.credentials)
+            guard let company = Company.preferred(in: companies) else {
+                error = "This account does not belong to a company on this board."
+                return
+            }
+            session.companyId = company.id
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = (error as? RelayAPIError)?.errorDescription ?? error.localizedDescription
+        }
     }
 }
 
@@ -210,8 +253,9 @@ struct SetupView: View {
             let cookie = try await BoardService().signIn(baseURL: session.baseURL,
                                                          email: email,
                                                          password: password)
+            // Set first, so a typed ID is used instead of a lookup.
+            session.companyId = companyId.trimmingCharacters(in: .whitespacesAndNewlines)
             session.setSessionCookie(cookie)
-            session.companyId = companyId
             password = ""
         } catch {
             self.error = (error as? RelayAPIError)?.errorDescription ?? error.localizedDescription

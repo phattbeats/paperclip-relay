@@ -14,6 +14,25 @@ final class RelayReaderLogicTests: XCTestCase {
         (0..<count).map(issue)
     }
 
+    func testABlankCompanyIsSignedInButNotReady() {
+        var auth = Credentials(baseURL: "https://board.example", companyId: "",
+                               boardToken: nil, sessionCookie: "cookie")
+        XCTAssertTrue(auth.isConfigured)
+        XCTAssertFalse(auth.isReady)
+        auth.companyId = "company-1"
+        XCTAssertTrue(auth.isReady)
+        auth.sessionCookie = nil
+        XCTAssertFalse(auth.isReady)
+    }
+
+    func testPreferredCompany() {
+        let other = Company(id: "a", name: nil, issuePrefix: "ABC", status: nil)
+        let phatt = Company(id: "b", name: nil, issuePrefix: "PHA", status: nil)
+        XCTAssertEqual(Company.preferred(in: [other, phatt])?.id, "b")
+        XCTAssertEqual(Company.preferred(in: [other])?.id, "a")
+        XCTAssertNil(Company.preferred(in: []))
+    }
+
     func testPagingStartsBeforeTheLastRow() {
         let rows = issues(50)
         XCTAssertFalse(RelayStore.shouldLoadMore(after: rows[10], in: rows, hasMore: true, loading: false))

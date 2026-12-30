@@ -25,7 +25,7 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
                         .font(.system(.footnote, design: .monospaced))
                     Button("Save") {
-                        session.companyId = companyIdDraft
+                        session.companyId = companyIdDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                         // A different company id is a different board: the
                         // saved copy of the one being left must not paint
                         // under the new one.
