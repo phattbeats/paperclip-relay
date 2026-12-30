@@ -19,7 +19,10 @@ struct RootView: View {
         ZStack {
             Group {
                 if session.credentials.isReady {
+                    // Rebuilt per company, so every open pane reloads when
+                    // the company is switched in Settings.
                     ReaderShell()
+                        .id(session.companyId)
                 } else if session.credentials.isConfigured {
                     CompanyLookupView()
                 } else {
@@ -72,11 +75,28 @@ struct CompanyLookupView: View {
     @EnvironmentObject private var session: SessionStore
 
     @State private var attempt = 0
+    @State private var choices: [Company] = []
     @State private var error: String?
 
     var body: some View {
         VStack(spacing: 16) {
-            if let error {
+            if !choices.isEmpty {
+                Text("Choose a company")
+                    .font(.headline)
+                ScrollView {
+                    VStack(spacing: 10) {
+                        ForEach(choices) { company in
+                            Button { session.companyId = company.id } label: {
+                                Text(company.displayName)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+                Button("Sign out", role: .destructive) { session.clearCredentials() }
+            } else if let error {
                 Text("Could not find your company")
                     .font(.headline)
                 Text(error)
@@ -99,11 +119,14 @@ struct CompanyLookupView: View {
         error = nil
         do {
             let companies = try await BoardService().companies(auth: session.credentials)
-            guard let company = Company.preferred(in: companies) else {
-                error = "This account does not belong to a company on this board."
-                return
+            let open = Company.selectable(in: companies)
+            if open.isEmpty {
+                error = "This account does not belong to an active company on this board."
+            } else if open.count == 1 {
+                session.companyId = open[0].id
+            } else {
+                choices = open
             }
-            session.companyId = company.id
         } catch {
             guard !Task.isCancelled else { return }
             self.error = (error as? RelayAPIError)?.errorDescription ?? error.localizedDescription
@@ -168,7 +191,6 @@ struct SetupView: View {
 
     @State private var email = ""
     @State private var password = ""
-    @State private var companyId = ""
     @State private var token = ""
     @State private var working = false
     @State private var error: String?
@@ -199,10 +221,6 @@ struct SetupView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                    TextField("Company ID", text: $companyId)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(.footnote, design: .monospaced))
                 }
 
                 Section("Board API key") {
@@ -211,10 +229,9 @@ struct SetupView: View {
                         .autocorrectionDisabled()
                     Button("Save board key") {
                         session.setBoardToken(token)
-                        session.companyId = companyId
                         token = ""
                     }
-                    .disabled(token.isEmpty || companyId.isEmpty)
+                    .disabled(token.isEmpty)
                 }
 
                 Section("Or sign in") {
@@ -253,8 +270,6 @@ struct SetupView: View {
             let cookie = try await BoardService().signIn(baseURL: session.baseURL,
                                                          email: email,
                                                          password: password)
-            // Set first, so a typed ID is used instead of a lookup.
-            session.companyId = companyId.trimmingCharacters(in: .whitespacesAndNewlines)
             session.setSessionCookie(cookie)
             password = ""
         } catch {

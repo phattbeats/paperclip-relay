@@ -25,12 +25,17 @@ final class RelayReaderLogicTests: XCTestCase {
         XCTAssertFalse(auth.isReady)
     }
 
-    func testPreferredCompany() {
-        let other = Company(id: "a", name: nil, issuePrefix: "ABC", status: nil)
-        let phatt = Company(id: "b", name: nil, issuePrefix: "PHA", status: nil)
-        XCTAssertEqual(Company.preferred(in: [other, phatt])?.id, "b")
-        XCTAssertEqual(Company.preferred(in: [other])?.id, "a")
-        XCTAssertNil(Company.preferred(in: []))
+    func testCompanyChoicesSkipArchivedAndSortByName() {
+        let b = Company(id: "2", name: "Beta", issuePrefix: "BET", status: "active")
+        let a = Company(id: "1", name: "alpha", issuePrefix: "ALP", status: nil)
+        let old = Company(id: "3", name: "Aged", issuePrefix: "AGE", status: "archived")
+        XCTAssertEqual(Company.selectable(in: [b, old, a]).map(\.id), ["1", "2"])
+        XCTAssertTrue(Company.selectable(in: [old]).isEmpty)
+    }
+
+    func testCompanyWithoutANameShowsItsPrefix() {
+        XCTAssertEqual(Company(id: "1", name: "", issuePrefix: "PHA", status: nil).displayName, "PHA")
+        XCTAssertEqual(Company(id: "1", name: nil, issuePrefix: nil, status: nil).displayName, "1")
     }
 
     func testPagingStartsBeforeTheLastRow() {

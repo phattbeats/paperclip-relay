@@ -19,9 +19,16 @@ struct Company: Codable, Identifiable, Hashable {
     let issuePrefix: String?
     let status: String?
 
-    /// The company to open when none was typed in.
-    static func preferred(in companies: [Company]) -> Company? {
-        companies.first { $0.issuePrefix == "PHA" } ?? companies.first
+    var displayName: String {
+        if let name, !name.isEmpty { return name }
+        return issuePrefix ?? id
+    }
+
+    /// The companies worth offering, in the order they are shown.
+    static func selectable(in companies: [Company]) -> [Company] {
+        companies
+            .filter { $0.status != "archived" }
+            .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 }
 

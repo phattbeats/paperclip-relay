@@ -219,6 +219,8 @@ final class SessionStore: ObservableObject {
         Keychain.delete(service: service, account: Defaults.sessionCookie)
         hasBoardToken = false
         hasSessionCookie = false
+        // The next account may belong to a different company.
+        companyId = ""
     }
 }
 

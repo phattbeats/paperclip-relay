@@ -4,7 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var store: RelayStore
 
-    @State private var companyIdDraft = ""
+    @State private var companies: [Company] = []
     @State private var tokenDraft = ""
     @State private var email = ""
     @State private var password = ""
@@ -20,17 +20,12 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                    TextField("Company ID", text: $companyIdDraft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(.footnote, design: .monospaced))
-                    Button("Save") {
-                        session.companyId = companyIdDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        // A different company id is a different board: the
-                        // saved copy of the one being left must not paint
-                        // under the new one.
-                        store.clearCache()
-                        message = "Saved"
+                    if companies.contains(where: { $0.id == session.companyId }) {
+                        Picker("Company", selection: companySelection) {
+                            ForEach(companies) { Text($0.displayName).tag($0.id) }
+                        }
+                    } else {
+                        LabeledRow(label: "Company", value: session.companyId)
                     }
                     LabeledRow(label: "Board key", value: session.hasBoardToken ? "stored" : "none")
                     LabeledRow(label: "Session", value: session.hasSessionCookie ? "active" : "none")
@@ -103,11 +98,27 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .relayBannerInset()
             .task {
-                companyIdDraft = session.companyId
+                await loadCompanies()
                 await loadKeys()
             }
         }
         .navigationViewStyle(.stack)
+    }
+
+    private var companySelection: Binding<String> {
+        Binding(get: { session.companyId }, set: { id in
+            guard id != session.companyId else { return }
+            session.companyId = id
+            // A different company is a different board: the saved copy of the
+            // one being left must not paint under the new one.
+            store.clearCache()
+        })
+    }
+
+    private func loadCompanies() async {
+        guard session.credentials.isConfigured,
+              let rows = try? await BoardService().companies(auth: session.credentials) else { return }
+        companies = Company.selectable(in: rows)
     }
 
     private func loadKeys() async {
